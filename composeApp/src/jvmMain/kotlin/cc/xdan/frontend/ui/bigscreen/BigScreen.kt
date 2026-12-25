@@ -15,6 +15,7 @@ import cc.xdan.frontend.emulators.launchLabel
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
 import cc.xdan.frontend.ui.components.PRESS_DELAY_MS
 import cc.xdan.frontend.ui.components.LocalPressPulse
 import cc.xdan.frontend.ui.components.pressBounce
@@ -117,6 +118,7 @@ import cc.xdan.frontend.model.UiMode
 import cc.xdan.frontend.ui.components.ArtworkSeedEffect
 import cc.xdan.frontend.ui.components.CoverArt
 import cc.xdan.frontend.ui.components.HintBar
+import cc.xdan.frontend.ui.components.seasonalSnowCap
 import cc.xdan.frontend.ui.components.ButtonGlyph
 import cc.xdan.frontend.ui.components.focusEmphasis
 import cc.xdan.frontend.ui.components.formatAgo
@@ -563,6 +565,13 @@ private fun ShelfCard(g: Game, rowActive: Boolean, focused: Boolean, onClick: ()
     val wideAlpha by animateFloatAsState(if (expand) 1f else 0f, motion.defaultEffectsSpec())
     Box(Modifier.width(w).height(h).pressBounce(LocalPressPulse.current, focused)
         .focusEmphasis(focused, baseCorner = 16.dp, focusedCorner = 28.dp, scale = if (expand) 1.02f else 1.1f)
+        .seasonalSnowCap(
+            cornerInset = if (expand) 20.dp else 14.dp,
+            maxHeight = 4.0.dp,
+            shedVersion = if (focused) LocalPressPulse.current else 0,
+            seedBias = g.id.hashCode(),
+            catchChance = 0.42f,
+        )
         .clickable(onClick = onClick)) {
         // Box art stays underneath (cropped) so the change never shows an empty frame.
         // The wide layer is always in the tree (only its images/alpha change): adding and removing
@@ -620,7 +629,21 @@ private fun LibraryTab(platforms: List<String?>, platformIdx: Int, games: List<G
             LazyVerticalGrid(GridCells.Fixed(n), state = state, contentPadding = PaddingValues(top = 12.dp, bottom = 140.dp),
                 horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 itemsIndexed(games, key = { _, g -> g.id }) { i, g ->
-                    Box(Modifier.aspectRatio(2f / 3f).pressBounce(LocalPressPulse.current, active && i == index).focusEmphasis(active && i == index, 16.dp, 28.dp, 1.08f).clickable { onClick(i) }) { CoverArt(g, Modifier.fillMaxSize()) }
+                    val isFocused = active && i == index
+                    Box(
+                        Modifier
+                            .aspectRatio(2f / 3f)
+                            .pressBounce(LocalPressPulse.current, isFocused)
+                            .focusEmphasis(isFocused, 16.dp, 28.dp, 1.08f)
+                            .seasonalSnowCap(
+                                cornerInset = 14.dp,
+                                maxHeight = 3.8.dp,
+                                shedVersion = if (isFocused) LocalPressPulse.current else 0,
+                                seedBias = g.id.hashCode(),
+                                catchChance = 0.42f,
+                            )
+                            .clickable { onClick(i) }
+                    ) { CoverArt(g, Modifier.fillMaxSize()) }
                 }
             }
         }
@@ -641,7 +664,15 @@ private fun DetailsOverlay(g: Game, focus: Int, onAction: (Int) -> Unit, onBack:
             hero?.let { Image(it, null, Modifier.fillMaxWidth().fillMaxHeight(0.62f).heroBlur(heroNeedsBlur), contentScale = ContentScale.Crop) }
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.25f to Color.Transparent, 0.62f to MaterialTheme.colorScheme.surface)))
             Row(Modifier.fillMaxSize().padding(64.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-                CoverArt(g, Modifier.width(260.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(28.dp)), maxDim = 600)
+                CoverArt(
+                    g,
+                    Modifier
+                        .width(260.dp)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(28.dp))
+                        .seasonalSnowCap(cornerInset = 22.dp, maxHeight = 4.6.dp, seedBias = g.id.hashCode(), catchChance = 0.50f),
+                    maxDim = 600,
+                )
                 Column(Modifier.weight(1f).padding(bottom = 64.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     val l = logo
                     if (l != null) Image(l, g.title, Modifier.heightIn(max = 140.dp).widthIn(max = 560.dp), contentScale = ContentScale.Fit, alignment = Alignment.BottomStart)
@@ -671,8 +702,13 @@ private fun BigButton(label: String, focused: Boolean, primary: Boolean = false,
     val bg = when { focused && primary -> MaterialTheme.colorScheme.primary; focused -> MaterialTheme.colorScheme.secondaryContainer; else -> MaterialTheme.colorScheme.surfaceContainerHigh }
     val fg = when { focused && primary -> MaterialTheme.colorScheme.onPrimary; focused -> MaterialTheme.colorScheme.onSecondaryContainer; else -> MaterialTheme.colorScheme.onSurface }
     val interaction = remember { MutableInteractionSource() }
-    Surface(onClick = onClick, shape = RoundedCornerShape(corner), color = bg, interactionSource = interaction,
-        modifier = Modifier.height(64.dp).graphicsLayer { scaleX = scale; scaleY = scale }.pressBounce(LocalPressPulse.current, focused, interaction)) {
+    var shed by remember { mutableIntStateOf(0) }
+    Surface(onClick = { shed++; onClick() }, shape = RoundedCornerShape(corner), color = bg, interactionSource = interaction,
+        modifier = Modifier
+            .height(64.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .pressBounce(LocalPressPulse.current, focused, interaction)
+            .seasonalSnowCap(cornerInset = corner * 0.7f, maxHeight = 5.2.dp, shedVersion = shed, seedBias = label.hashCode())) {
         val style = MaterialTheme.typography.titleLarge.reactive(focused) { copy(wght = 760f, wdth = 112f, rond = 100f) }
         // The button widens with a spring while an optional suffix (e.g. the "d" of "Favourited") slides in.
         Row(Modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()).padding(horizontal = 32.dp).fillMaxHeight(),
@@ -713,7 +749,15 @@ fun SideSheet(title: String, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f))) {
         AnimatedVisibility(true, Modifier.align(Alignment.CenterEnd),
             enter = slideInHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } + fadeIn()) {
-            Surface(Modifier.fillMaxHeight().width(440.dp).padding(16.dp), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Surface(
+                Modifier
+                    .fillMaxHeight()
+                    .width(440.dp)
+                    .padding(16.dp)
+                    .seasonalSnowCap(cornerInset = 22.dp, maxHeight = 4.4.dp, seedBias = title.hashCode(), catchChance = 0.48f),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(title, style = MaterialTheme.typography.headlineSmallEmphasized, modifier = Modifier.padding(bottom = 16.dp))
                     content()
@@ -887,7 +931,13 @@ private fun LogoEditorOverlay(o: Overlay.LogoEditor, family: ControllerFamily, n
 /** A pill button that shows which controller button triggers it. */
 @Composable
 private fun HudButton(label: String, pad: Pad, family: ControllerFamily, primary: Boolean = false, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(50), color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh) {
+    var shed by remember { mutableIntStateOf(0) }
+    Surface(
+        onClick = { shed++; onClick() },
+        shape = RoundedCornerShape(50),
+        color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.seasonalSnowCap(cornerInset = 18.dp, maxHeight = 4.2.dp, shedVersion = shed, seedBias = label.hashCode()),
+    ) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             ButtonGlyph(pad, family)
             Text(label, style = MaterialTheme.typography.titleMedium, color = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)

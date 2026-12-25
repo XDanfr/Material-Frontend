@@ -4,6 +4,8 @@ package cc.xdan.frontend.ui.library
 
 import cc.xdan.frontend.ui.components.alignment
 import cc.xdan.frontend.ui.components.heroBlur
+import cc.xdan.frontend.ui.components.seasonalSnowCap
+import androidx.compose.runtime.mutableIntStateOf
 import cc.xdan.frontend.emulators.launchLabel
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
@@ -127,12 +129,14 @@ fun DetailPane(game: Game, onClose: () -> Unit, modifier: Modifier = Modifier) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Play split button: primary action + "launch with" menu.
                     Box {
+                        var playShed by remember { mutableIntStateOf(0) }
                         SplitButtonLayout(
+                            modifier = Modifier.seasonalSnowCap(cornerInset = 18.dp, maxHeight = 4.8.dp, shedVersion = playShed, seedBias = 5),
                             leadingButton = {
                                 val playInteraction = remember { MutableInteractionSource() }
                                 val playHovered by playInteraction.collectIsHoveredAsState()
                                 val playPressed by playInteraction.collectIsPressedAsState()
-                                SplitButtonDefaults.LeadingButton(onClick = { app.play(game) }, interactionSource = playInteraction) {
+                                SplitButtonDefaults.LeadingButton(onClick = { playShed++; app.play(game) }, interactionSource = playInteraction) {
                                     Icon(Icons.Filled.PlayArrow, null, Modifier.size(SplitButtonDefaults.LeadingIconSize)); Spacer(Modifier.width(8.dp))
                                     Text(if (game.installed) "Play" else "Install", style = MaterialTheme.typography.labelLarge.reactive(playHovered || playPressed) { if (playPressed) FlexRecipes.press(this) else copy(wdth = 118f, wght = 700f, rond = 100f) })
                                 }

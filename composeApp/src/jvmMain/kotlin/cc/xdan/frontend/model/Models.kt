@@ -208,6 +208,7 @@ data class Settings(
     /** Play animated artwork (WebP / APNG / GIF); off, or with reduced motion, shows the first frame. */
     val animatedArtwork: Boolean = true,
     /** Material 3 Expressive seasonal snowfall and gradual button snow buildup. */
+    val seasonalTouches: Boolean = true,
     val rescanOnStartup: Boolean = true,
     // Theme-specific
     val bigScreenClock: Boolean = true,

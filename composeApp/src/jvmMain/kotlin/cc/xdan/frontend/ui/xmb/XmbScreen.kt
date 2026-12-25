@@ -122,6 +122,7 @@ import cc.xdan.frontend.ui.components.HintBar
 import cc.xdan.frontend.ui.components.MorphShape
 import cc.xdan.frontend.ui.components.formatPlayTime
 import cc.xdan.frontend.ui.components.rememberMorph
+import cc.xdan.frontend.ui.components.seasonalSnowCap
 import cc.xdan.frontend.ui.theme.LocalApp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -326,7 +327,24 @@ fun XmbScreen() {
                             .alpha(if (sel) 1f else (0.75f - abs(rel) * 0.06f) * (1f - depth)),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                             when (item) {
-                                is GameItem -> CoverArt(item.game, Modifier.size(if (sel) 96.dp else 56.dp, if (sel) 136.dp else 76.dp).clip(RoundedCornerShape(if (sel) 20.dp else 12.dp)), maxDim = 300)
+                                is GameItem -> CoverArt(
+                                    item.game,
+                                    Modifier
+                                        .size(if (sel) 96.dp else 56.dp, if (sel) 136.dp else 76.dp)
+                                        .clip(RoundedCornerShape(if (sel) 20.dp else 12.dp))
+                                        .then(
+                                            if (abs(rel) <= 4 && depth < 0.3f) {
+                                                Modifier.seasonalSnowCap(
+                                                    cornerInset = if (sel) 16.dp else 10.dp,
+                                                    maxHeight = if (sel) 4.0.dp else 3.0.dp,
+                                                    shedVersion = if (sel) pressPulse else 0,
+                                                    seedBias = item.game.id.hashCode(),
+                                                    catchChance = 0.42f,
+                                                )
+                                            } else Modifier
+                                        ),
+                                    maxDim = 300,
+                                )
                                 is ActionItem -> ItemIcon(item.icon, sel)
                                 is PageItem -> ItemIcon(item.icon, sel)
                             }

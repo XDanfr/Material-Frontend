@@ -3,6 +3,8 @@
 package cc.xdan.frontend.ui.settings
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.runtime.mutableIntStateOf
+import cc.xdan.frontend.ui.components.seasonalSnowCap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
@@ -218,11 +220,14 @@ private fun ActionRow(item: ActionSetting) {
     var confirming by remember { mutableStateOf(false) }
     ListItem(
         headlineContent = { Text(item.title) }, supportingContent = item.subtitle?.let { { Text(it) } }, colors = rowColors(),
-        modifier = Modifier.clip(RoundedCornerShape(16.dp)),
+        modifier = Modifier.clip(RoundedCornerShape(16.dp)).seasonalSnowCap(cornerInset = 16.dp, maxHeight = 5.4.dp, seedBias = item.key.hashCode(), catchChance = 0.48f),
         trailingContent = {
-            if (item.destructive) OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { confirming = true },
+            var shed by remember { mutableIntStateOf(0) }
+            if (item.destructive) OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { shed++; confirming = true },
+                modifier = Modifier.seasonalSnowCap(cornerInset = 14.dp, maxHeight = 4.dp, shedVersion = shed, seedBias = item.key.hashCode()),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(item.button) }
-            else FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = item.run) { Text(item.button) }
+            else FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { shed++; item.run() },
+                modifier = Modifier.seasonalSnowCap(cornerInset = 14.dp, maxHeight = 4.dp, shedVersion = shed, seedBias = item.key.hashCode())) { Text(item.button) }
         },
     )
     if (confirming) AlertDialog(

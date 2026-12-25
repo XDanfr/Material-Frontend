@@ -106,6 +106,7 @@ private fun items(app: AppController, s: Settings, section: SettingsSection, mod
             ActionSetting("logoPinReset", "Reset logo position", if (s.logoPin == null) "Already using each game's default" else "Back to each game's Steam default",
                 "Reset", { set { it.copy(logoPin = null) } }),
             ToggleSetting("animatedArtwork", "Animated artwork", "Play moving covers, heroes and logos · off with reduced motion", s.animatedArtwork) { v -> set { it.copy(animatedArtwork = v) } },
+            ToggleSetting("seasonalTouches", "Seasonal Touches", "Material snow and frosted button accents", s.seasonalTouches) { v -> set { it.copy(seasonalTouches = v) } },
             ToggleSetting("pauseInBackground", "Pause games in the background", "When another app is in front, the built-in player pauses", s.pauseInBackground) { v -> set { it.copy(pauseInBackground = v) } },
             ToggleSetting("minimise", "Minimise while an external emulator runs", null, s.minimizeOnExternalLaunch) { v -> set { it.copy(minimizeOnExternalLaunch = v) } },
         )

@@ -3,6 +3,7 @@
 package cc.xdan.frontend.ui.library
 
 import cc.xdan.frontend.ui.components.Shortcuts
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ButtonDefaults
 import cc.xdan.frontend.ui.components.pressBounce
@@ -136,6 +137,7 @@ import cc.xdan.frontend.model.SortOrder
 import cc.xdan.frontend.model.UiMode
 import cc.xdan.frontend.ui.components.ArtworkSeedEffect
 import cc.xdan.frontend.ui.components.CoverArt
+import cc.xdan.frontend.ui.components.seasonalSnowCap
 import cc.xdan.frontend.ui.components.focusEmphasis
 import cc.xdan.frontend.ui.components.formatAgo
 import cc.xdan.frontend.ui.components.formatPlayTime
@@ -236,14 +238,14 @@ fun LibraryScreen() {
                         Text("${visible.size} games", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     OutlinedTextField(
-                        search, { search = it }, Modifier.weight(1f).focusRequester(searchFocus),
+                        search, { search = it }, Modifier.weight(1f).focusRequester(searchFocus).seasonalSnowCap(cornerInset = 22.dp, maxHeight = 6.dp, seedBias = 5, catchChance = 0.62f),
                         placeholder = { Text("Search  ·  Ctrl+K", maxLines = 1) },
                         leadingIcon = { Icon(Icons.Outlined.Search, null) },
                         trailingIcon = { if (search.isNotEmpty()) IconButton(shapes = IconButtonDefaults.shapes(), onClick = { search = "" }) { Icon(Icons.Outlined.Close, "Clear") } },
                         singleLine = true, shape = RoundedCornerShape(28.dp),
                     )
                     SortMenu(settings.sort, settings.sortDescending) { o, d -> app.updateSettings { it.copy(sort = o, sortDescending = d) } }
-                    SingleChoiceSegmentedButtonRow {
+                    SingleChoiceSegmentedButtonRow(Modifier.seasonalSnowCap(cornerInset = 18.dp, maxHeight = 4.dp, seedBias = 9)) {
                         SegmentedButton(settings.libraryView == LibraryView.GRID, { app.updateSettings { it.copy(libraryView = LibraryView.GRID) } }, SegmentedButtonDefaults.itemShape(0, 2),
                             icon = {}) { Icon(Icons.Outlined.GridView, "Grid") }
                         SegmentedButton(settings.libraryView == LibraryView.LIST, { app.updateSettings { it.copy(libraryView = LibraryView.LIST) } }, SegmentedButtonDefaults.itemShape(1, 2),
@@ -252,7 +254,14 @@ fun LibraryScreen() {
                     Tip("Add port / recomp") { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showAddPort = true }) { Icon(Icons.Outlined.Add, "Add port") } }
                     Tip("Rescan library") { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { app.rescan() }, enabled = !scan.running) { Icon(Icons.Outlined.Refresh, "Rescan") } }
                     Tip("XMB mode") { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { app.mode.value = UiMode.XMB; app.fullscreen.value = true }) { Icon(Icons.Outlined.ViewCarousel, "XMB") } }
-                    Tip("Big Screen · fullscreen with ${Shortcuts.fullscreen}") { FilledIconButton(shapes = IconButtonDefaults.shapes(), onClick = { app.mode.value = UiMode.BIGSCREEN; app.fullscreen.value = true }) { Icon(Icons.Outlined.Tv, "Big Screen") } }
+                    Tip("Big Screen · fullscreen with ${Shortcuts.fullscreen}") {
+                        var bsShed by remember { mutableIntStateOf(0) }
+                        FilledIconButton(
+                            shapes = IconButtonDefaults.shapes(),
+                            onClick = { bsShed++; app.mode.value = UiMode.BIGSCREEN; app.fullscreen.value = true },
+                            modifier = Modifier.seasonalSnowCap(cornerInset = 10.dp, maxHeight = 3.8.dp, shedVersion = bsShed, seedBias = 13),
+                        ) { Icon(Icons.Outlined.Tv, "Big Screen") }
+                    }
                     Tip("Settings (Ctrl+,)") { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showSettings = SettingsSection.GENERAL }) { Icon(Icons.Outlined.Settings, "Settings") } }
                 }
 
@@ -335,8 +344,13 @@ private fun Tip(text: String, content: @Composable () -> Unit) {
 @Composable
 private fun SortMenu(order: SortOrder, desc: Boolean, onChange: (SortOrder, Boolean) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    var shed by remember { mutableIntStateOf(0) }
     Box {
-        FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = { open = true }) {
+        FilledTonalButton(
+            shapes = ButtonDefaults.shapes(),
+            onClick = { shed++; open = true },
+            modifier = Modifier.seasonalSnowCap(cornerInset = 14.dp, maxHeight = 4.2.dp, shedVersion = shed, seedBias = 7),
+        ) {
             Icon(Icons.AutoMirrored.Outlined.Sort, null); Spacer(Modifier.width(8.dp)); Text(order.label + if (desc) " ↓" else "")
         }
         DropdownMenu(open, { open = false }) {
@@ -354,12 +368,19 @@ private fun GameCard(g: Game, selected: Boolean, onClick: (PointerKeyboardModifi
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val windowInfo = LocalWindowInfo.current
+    var cardShed by remember { mutableIntStateOf(0) }
     Column(modifier.hoverable(interaction)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                 .pressBounce(interaction = interaction, depth = 0.94f)
                 .focusEmphasis(hovered || selected, baseCorner = 16.dp, focusedCorner = 28.dp, scale = if (selected) 1.0f else 1.04f)
-                .combinedClickable(interactionSource = interaction, indication = null, onClick = { onClick(windowInfo.keyboardModifiers) }, onDoubleClick = onDoubleClick),
+                .seasonalSnowCap(cornerInset = 14.dp, maxHeight = 3.8.dp, shedVersion = cardShed, seedBias = g.id.hashCode(), catchChance = 0.42f)
+                .combinedClickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = { cardShed++; onClick(windowInfo.keyboardModifiers) },
+                    onDoubleClick = { cardShed++; onDoubleClick() },
+                ),
         ) {
             CoverArt(g, Modifier.fillMaxSize())
             if (g.favorite) Icon(Icons.Outlined.Favorite, null, Modifier.align(Alignment.TopEnd).padding(8.dp).size(20.dp), tint = MaterialTheme.colorScheme.primary)
@@ -409,7 +430,7 @@ private fun EmptyState(libraryEmpty: Boolean, searching: Boolean, onSettings: ()
         Text(if (libraryEmpty) "Add a game folder, import Steam, or add a recompiled/decompiled port." else "Try another collection or search.",
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         if (libraryEmpty) Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onSettings) { Text("Add game folders") }
+            FilledTonalButton(shapes = ButtonDefaults.shapes(), onClick = onSettings, modifier = Modifier.seasonalSnowCap(seedBias = 21)) { Text("Add game folders") }
             TextButton(shapes = ButtonDefaults.shapes(), onClick = onAddPort) { Text("Add a port") }
         }
     }

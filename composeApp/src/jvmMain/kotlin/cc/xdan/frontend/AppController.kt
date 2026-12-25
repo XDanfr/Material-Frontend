@@ -567,9 +567,11 @@ class AppController {
         !(it == Power.BIGSCREEN && mode.value == UiMode.BIGSCREEN) && !(it == Power.XMB && mode.value == UiMode.XMB)
     }
     init { controllers.allowGuideUnfocused = { external.value != null } }
+    val windowFocused = kotlinx.coroutines.flow.MutableStateFlow(true)
     @Volatile private var autoPaused = false
     /** Window focus changes: controllers stop/start, and the built-in player pauses while in the background. */
     fun onWindowFocus(focused: Boolean) {
+        windowFocused.value = focused
         controllers.windowFocused = focused
         val s = _session.value ?: run { autoPaused = false; return }
         if (!focused && settings.value.pauseInBackground && !s.paused) { s.paused = true; autoPaused = true }

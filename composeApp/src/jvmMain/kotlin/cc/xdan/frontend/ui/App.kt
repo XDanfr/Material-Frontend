@@ -65,6 +65,8 @@ fun App(app: AppController, showSplash: Boolean = true) {
     val mode by app.mode.collectAsState()
     val session by app.session.collectAsState()
     val external by app.external.collectAsState()
+    val launching by app.launching.collectAsState()
+    val windowFocused by app.windowFocused.collectAsState()
     val seed = remember { mutableStateOf<Color?>(null) }
     // Decided once at start-up so toggling the setting doesn't replay it.
     var splash by remember { mutableStateOf(showSplash && settings.launchAnimation && !settings.reduceMotion) }
@@ -72,8 +74,10 @@ fun App(app: AppController, showSplash: Boolean = true) {
     LaunchedEffect(Unit) { app.toasts.collect { snackbar.showSnackbar(it) } }
 
     val runnable by app.runnable.collectAsState()
+    val snowActive = settings.seasonalTouches && session == null && external == null && launching == null && !splash && windowFocused
     CompositionLocalProvider(LocalApp provides app, LocalArtworkSeed provides seed, cc.xdan.frontend.ui.components.LocalRunnable provides runnable) {
         MaterialFrontendTheme(settings, seed.value) {
+            cc.xdan.frontend.ui.components.ProvideSeasonalSnow(enabled = snowActive, reducedMotion = settings.reduceMotion) {
             CompositionLocalProvider(LocalSplashActive provides splash) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                 Box(Modifier.fillMaxSize()) {
@@ -115,7 +119,6 @@ fun App(app: AppController, showSplash: Boolean = true) {
                         }
                     }
                     // Big Screen / XMB launch screen until the title is up (keeps the last state for the fade-out).
-                    val launching by app.launching.collectAsState()
                     val lastLaunch = remember { mutableStateOf<LaunchingState?>(null) }
                     launching?.let { lastLaunch.value = it }
                     AnimatedVisibility(launching != null, enter = fadeIn(MaterialTheme.motionScheme.slowEffectsSpec()),
@@ -127,6 +130,10 @@ fun App(app: AppController, showSplash: Boolean = true) {
                         cc.xdan.frontend.ui.components.DiscoveryDialog(app, discoveries)
                     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (mode == UiMode.LIST) 24.dp else 96.dp))
 
+                    if (snowActive) {
+                        cc.xdan.frontend.ui.components.SeasonalSnowOverlay(flakeCount = 42)
+                    }
+
                     // Launch animation over the (already composing) app; fades and lifts away when done.
                     // During setup the logo hands off to the welcome step (same position), so just fade; otherwise lift away.
                     val handOff = !settings.onboardingComplete
@@ -136,6 +143,7 @@ fun App(app: AppController, showSplash: Boolean = true) {
                         LaunchSplash(onDone = { splash = false })
                     }
                 }
+            }
             }
             }
         }
