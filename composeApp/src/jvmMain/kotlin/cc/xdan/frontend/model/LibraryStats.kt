@@ -1,5 +1,7 @@
 package cc.xdan.frontend.model
 
+import kotlin.random.Random
+
 /** Pure aggregated statistics for the user's game library. */
 data class LibraryStats(
     val totalGames: Int,
@@ -12,6 +14,9 @@ data class LibraryStats(
     val recentlyPlayed: List<Game>,
     val platformBreakdown: List<PlatformStat>,
 ) {
+    val unplayedGames: Int
+        get() = (totalGames - playedGames).coerceAtLeast(0)
+
     val playedFraction: Float
         get() = if (totalGames == 0) 0f else playedGames.toFloat() / totalGames.toFloat()
 }
@@ -71,5 +76,81 @@ object LibraryStatsCalculator {
             recentlyPlayed = recentlyPlayed,
             platformBreakdown = breakdown,
         )
+    }
+
+    /** Picks a random visible game, optionally limited to the unplayed backlog. */
+    fun pickRandomGame(
+        games: List<Game>,
+        unplayedOnly: Boolean = false,
+        excludeId: String? = null,
+        random: Random = Random.Default,
+    ): Game? {
+        val pool = games.filter { g ->
+            !g.hidden && (!unplayedOnly || (g.lastPlayed == null && g.playTimeSeconds <= 0L))
+        }
+        if (pool.isEmpty()) return null
+        val filtered = if (excludeId != null && pool.size > 1) pool.filter { it.id != excludeId } else pool
+        return filtered[random.nextInt(filtered.size)]
+    }
+
+    /** Formats a clean Markdown catalog of the user's library and playtime stats. */
+    fun exportMarkdownCatalog(games: List<Game>): String {
+        val stats = compute(games)
+        val visible = games.filter { !it.hidden }
+        return buildString {
+            appendLine("# Material Frontend Library Catalog")
+            appendLine()
+            appendLine("- **Total games:** ${stats.totalGames} (${stats.installedGames} installed, ${stats.portGames} ports)")
+            appendLine("- **Played:** ${stats.playedGames} (${(stats.playedFraction * 100).toInt()}%) · **Backlog:** ${stats.unplayedGames}")
+            appendLine("- **Favourites:** ${stats.favoriteGames}")
+            appendLine("- **Total playtime:** ${formatHoursMinutes(stats.totalPlayTimeSeconds)}")
+            appendLine()
+            if (stats.mostPlayed.isNotEmpty()) {
+                appendLine("## Most Played")
+                appendLine()
+                stats.mostPlayed.forEachIndexed { i, g ->
+                    appendLine("${i + 1}. **${g.title}** (${Platforms.get(g.platformId).name}) — ${formatHoursMinutes(g.playTimeSeconds)}")
+                }
+                appendLine()
+            }
+            if (stats.platformBreakdown.isNotEmpty()) {
+                appendLine("## Systems Breakdown")
+                appendLine()
+                appendLine("| System | Games | Playtime |")
+                appendLine("| --- | ---: | ---: |")
+                stats.platformBreakdown.forEach { ps ->
+                    appendLine("| ${ps.platformName} | ${ps.gameCount} | ${formatHoursMinutes(ps.playTimeSeconds)} |")
+                }
+                appendLine()
+            }
+            if (visible.isNotEmpty()) {
+                appendLine("## Games by System")
+                appendLine()
+                visible.groupBy { it.platformId }
+                    .entries
+                    .sortedByDescending { it.value.size }
+                    .forEach { (pid, list) ->
+                        appendLine("### ${Platforms.get(pid).name} (${list.size})")
+                        appendLine()
+                        list.sortedBy { it.sortKey }.forEach { g ->
+                            val star = if (g.favorite) " ★" else ""
+                            val time = if (g.playTimeSeconds > 0) " · ${formatHoursMinutes(g.playTimeSeconds)}" else ""
+                            appendLine("- ${g.title}$star$time")
+                        }
+                        appendLine()
+                    }
+            }
+        }
+    }
+
+    private fun formatHoursMinutes(seconds: Long): String {
+        val mins = (seconds.coerceAtLeast(0L) / 60L)
+        val h = mins / 60L
+        val m = mins % 60L
+        return when {
+            h > 0 && m > 0 -> "${h}h ${m}m"
+            h > 0 -> "${h}h"
+            else -> "${m}m"
+        }
     }
 }

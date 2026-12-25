@@ -23,17 +23,28 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Casino
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,10 +65,16 @@ import cc.xdan.frontend.ui.components.seasonalSnowCap
 fun LibraryStatsView(
     games: List<Game>,
     onSelectGame: (Game) -> Unit,
+    onPlayGame: (Game) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val stats = remember(games) { LibraryStatsCalculator.compute(games) }
     val scroll = rememberScrollState()
+    var unplayedOnly by remember { mutableStateOf(false) }
+    var randomPick by remember(games, unplayedOnly) {
+        mutableStateOf(LibraryStatsCalculator.pickRandomGame(games, unplayedOnly = unplayedOnly))
+    }
+    var exportStatus by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier
@@ -82,7 +99,7 @@ fun LibraryStatsView(
                 icon = Icons.Outlined.Schedule,
                 label = "Time played",
                 value = if (stats.totalPlayTimeSeconds > 0) formatPlayTime(stats.totalPlayTimeSeconds) else "0m",
-                detail = "${stats.playedGames} of ${stats.totalGames} tried (${(stats.playedFraction * 100).toInt()}%)",
+                detail = "${stats.playedGames} tried · ${stats.unplayedGames} in backlog",
                 container = MaterialTheme.colorScheme.secondaryContainer,
                 content = MaterialTheme.colorScheme.onSecondaryContainer,
                 seed = 103,
@@ -98,6 +115,96 @@ fun LibraryStatsView(
                 seed = 107,
                 modifier = Modifier.weight(1f),
             )
+        }
+
+        // Random Picker ("What should I play?") + Catalog Export
+        if (stats.totalGames > 0) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .seasonalSnowCap(cornerInset = 22.dp, maxHeight = 4.6.dp, seedBias = 109, catchChance = 0.44f),
+            ) {
+                Row(
+                    Modifier.padding(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    val picked = randomPick
+                    if (picked != null) {
+                        CoverArt(
+                            picked,
+                            Modifier
+                                .size(68.dp, 96.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectGame(picked) },
+                            maxDim = 220,
+                        )
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Outlined.Casino, null, tint = MaterialTheme.colorScheme.primary)
+                            Text("What should I play?", style = MaterialTheme.typography.titleMediumEmphasized)
+                            FilterChip(
+                                selected = unplayedOnly,
+                                onClick = { unplayedOnly = !unplayedOnly },
+                                label = { Text("Backlog only (${stats.unplayedGames})") },
+                            )
+                        }
+                        if (picked != null) {
+                            Text(picked.title, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${Platforms.get(picked.platformId).name}${if (picked.playTimeSeconds > 0) " · ${formatPlayTime(picked.playTimeSeconds)} played" else " · Unplayed"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text("No unplayed games left — nice work!", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (picked != null) {
+                                Button(onClick = { onPlayGame(picked) }) {
+                                    Icon(Icons.Outlined.PlayArrow, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Play")
+                                }
+                                FilledTonalButton(onClick = { onSelectGame(picked) }) {
+                                    Text("Details")
+                                }
+                            }
+                            OutlinedButton(onClick = {
+                                randomPick = LibraryStatsCalculator.pickRandomGame(
+                                    games,
+                                    unplayedOnly = unplayedOnly,
+                                    excludeId = randomPick?.id,
+                                )
+                            }) {
+                                Icon(Icons.Outlined.Casino, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Roll again")
+                            }
+                            OutlinedButton(onClick = {
+                                val markdown = LibraryStatsCalculator.exportMarkdownCatalog(games)
+                                val home = System.getProperty("user.home")
+                                val downloads = File(home, "Downloads").takeIf { it.isDirectory } ?: File(home)
+                                val out = File(downloads, "material-frontend-catalog.md")
+                                exportStatus = runCatching {
+                                    out.writeText(markdown)
+                                    "Saved to ${out.absolutePath}"
+                                }.getOrElse { "Export failed: ${it.message}" }
+                            }) {
+                                Icon(Icons.Outlined.Download, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Export catalog (.md)")
+                            }
+                        }
+                        exportStatus?.let { msg ->
+                            Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+            }
         }
 
         // Most played podium

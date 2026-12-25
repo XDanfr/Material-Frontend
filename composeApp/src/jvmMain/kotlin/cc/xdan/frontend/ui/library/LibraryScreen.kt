@@ -63,6 +63,8 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.ImageSearch
+import androidx.compose.material.icons.outlined.Casino
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -132,6 +134,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cc.xdan.frontend.model.Game
 import cc.xdan.frontend.model.GameKind
+import cc.xdan.frontend.model.LibraryStatsCalculator
 import cc.xdan.frontend.model.LibraryView
 import cc.xdan.frontend.model.Platforms
 import cc.xdan.frontend.model.SortOrder
@@ -205,6 +208,7 @@ fun LibraryScreen() {
                         SidebarItem(Collection.All, Icons.Outlined.Apps, games.count { !it.hidden }, if (showStats) null else collection, pickCollection)
                         SidebarItem(Collection.Recent, Icons.Outlined.History, games.count { it.lastPlayed != null && !it.hidden }, if (showStats) null else collection, pickCollection)
                         SidebarItem(Collection.Favorites, Icons.Outlined.Favorite, games.count { it.favorite && !it.hidden }, if (showStats) null else collection, pickCollection)
+                        SidebarItem(Collection.Unplayed, Icons.Outlined.Explore, games.count { !it.hidden && it.lastPlayed == null && it.playTimeSeconds <= 0L }, if (showStats) null else collection, pickCollection)
                         val ports = games.count { it.kind == GameKind.PORT && !it.hidden }
                         SidebarItem(Collection.Ports, Icons.Outlined.Build, ports, if (showStats) null else collection, pickCollection)
                         NavigationDrawerItem(
@@ -261,6 +265,19 @@ fun LibraryScreen() {
                         SegmentedButton(settings.libraryView == LibraryView.LIST, { app.updateSettings { it.copy(libraryView = LibraryView.LIST) } }, SegmentedButtonDefaults.itemShape(1, 2),
                             icon = {}) { Icon(Icons.AutoMirrored.Outlined.ViewList, "List") }
                     }
+                    Tip("Pick a random game") {
+                        IconButton(
+                            shapes = IconButtonDefaults.shapes(),
+                            enabled = visible.isNotEmpty() || games.any { !it.hidden },
+                            onClick = {
+                                val pool = if (showStats || visible.isEmpty()) games else visible
+                                LibraryStatsCalculator.pickRandomGame(pool, excludeId = selectedId)?.let { picked ->
+                                    showStats = false
+                                    selectedId = picked.id
+                                }
+                            },
+                        ) { Icon(Icons.Outlined.Casino, "Random game") }
+                    }
                     Tip("Add port / recomp") { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showAddPort = true }) { Icon(Icons.Outlined.Add, "Add port") } }
                     Tip("Rescan library") { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { app.rescan() }, enabled = !scan.running) { Icon(Icons.Outlined.Refresh, "Rescan") } }
                     Tip("XMB mode") { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { app.mode.value = UiMode.XMB; app.fullscreen.value = true }) { Icon(Icons.Outlined.ViewCarousel, "XMB") } }
@@ -277,7 +294,11 @@ fun LibraryScreen() {
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (showStats) {
-                        LibraryStatsView(games = games, onSelectGame = { selectedId = it.id })
+                        LibraryStatsView(
+                            games = games,
+                            onSelectGame = { selectedId = it.id },
+                            onPlayGame = { app.play(it) },
+                        )
                     } else if (visible.isEmpty()) EmptyState(games.isEmpty(), search.isNotBlank(), onSettings = { showSettings = SettingsSection.LIBRARY }, onAddPort = { showAddPort = true })
                     else if (settings.libraryView == LibraryView.GRID) {
                         LazyVerticalGrid(GridCells.Adaptive(168.dp), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 96.dp),
