@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -107,6 +108,8 @@ internal class SnowSurface(
     var topPx: Float = 0f
     var rightPx: Float = 0f
     var bottomPx: Float = 0f
+    var clipLeftPx: Float = 0f
+    var clipRightPx: Float = 0f
     var rootWidthPx: Float = 0f
     var rootHeightPx: Float = 0f
     var visible: Boolean = false
@@ -192,13 +195,13 @@ class SeasonalSnowState(
         synchronized(lock) { surfaceList.remove(surface) }
     }
 
-    internal fun refreshLiveBounds(density: Float) {
+    internal fun refreshLiveBounds(density: Float, triggerScrollShed: Boolean = true) {
         val snapshot = synchronized(lock) { surfaceList.toList() }
         for (i in snapshot.indices) {
             val s = snapshot[i]
             val c = s.coords ?: continue
             if (!c.isAttached) {
-                updateBounds(s, 0f, 0f, 0f, 0f, 0f, 0f, visible = false, density = density)
+                updateBounds(s, 0f, 0f, 0f, 0f, 0f, 0f, visible = false, density = density, triggerScrollShed = false)
                 continue
             }
             runCatching {
@@ -211,7 +214,7 @@ class SeasonalSnowState(
                 val top = min(tl.y, br.y)
                 val bottom = max(tl.y, br.y)
                 val root = c.findRootCoordinates()
-                val topExposed = visibleRect.width >= 24f * density &&
+                val topExposed = visibleRect.width >= 20f * density &&
                     visibleRect.height >= 12f * density &&
                     top >= visibleRect.top - 4f * density &&
                     top >= 4f * density
@@ -221,13 +224,16 @@ class SeasonalSnowState(
                     top = top,
                     right = right,
                     bottom = bottom,
+                    clipLeft = visibleRect.left,
+                    clipRight = visibleRect.right,
                     rootW = root.size.width.toFloat(),
                     rootH = root.size.height.toFloat(),
                     visible = topExposed,
                     density = density,
+                    triggerScrollShed = triggerScrollShed,
                 )
             }.onFailure {
-                updateBounds(s, 0f, 0f, 0f, 0f, 0f, 0f, visible = false, density = density)
+                updateBounds(s, 0f, 0f, 0f, 0f, 0f, 0f, visible = false, density = density, triggerScrollShed = false)
             }
         }
     }
@@ -242,6 +248,9 @@ class SeasonalSnowState(
         rootH: Float,
         visible: Boolean,
         density: Float,
+        clipLeft: Float = left,
+        clipRight: Float = right,
+        triggerScrollShed: Boolean = true,
     ) {
         synchronized(lock) {
             val wasPositioned = surface.positionedOnce
@@ -253,13 +262,15 @@ class SeasonalSnowState(
             surface.topPx = top
             surface.rightPx = right
             surface.bottomPx = bottom
+            surface.clipLeftPx = clipLeft
+            surface.clipRightPx = clipRight
             surface.rootWidthPx = rootW
             surface.rootHeightPx = rootH
             surface.visible = visible
             surface.positionedOnce = true
 
             val sizeChanged = abs((right - left) - prevW) > 1.5f * density || abs((bottom - top) - prevH) > 1.5f * density
-            if (wasPositioned && visible && !reducedMotion && !sizeChanged && surface.totalMass > 4f * density) {
+            if (triggerScrollShed && wasPositioned && visible && !reducedMotion && !sizeChanged && surface.totalMass > 4f * density) {
                 val dx = left - prevLeft
                 val dy = top - prevTop
                 val moveDist = hypot(dx, dy)
@@ -725,6 +736,9 @@ fun SeasonalSnowOverlay(
         val palette = state.palette
         val t = elapsed[0]
 
+        // Refresh live coordinates in the draw phase so snow stays VSync-locked during scrolling & dynamic scaling.
+        state.refreshLiveBounds(density, triggerScrollShed = false)
+
         for (i in 0 until field.count) {
             if (field.depth[i] >= 0.45f) continue
             drawFlake(field, i, w, h, t, palette, alphaScale)
@@ -735,7 +749,12 @@ fun SeasonalSnowOverlay(
             val s = surfaceBuf[si]
             if (!s.visible || s.totalMass <= 0.4f) continue
             if (abs(s.rootWidthPx - w) > 10f || abs(s.rootHeightPx - h) > 10f) continue
-            drawBumpySurfaceSnow(s, palette, fillPath, crestPath)
+            val cLeft = s.clipLeftPx.coerceIn(0f, w)
+            val cRight = s.clipRightPx.coerceIn(0f, w)
+            if (cRight - cLeft < 8f) continue
+            clipRect(left = cLeft, top = 0f, right = cRight, bottom = h) {
+                drawBumpySurfaceSnow(s, palette, fillPath, crestPath)
+            }
         }
 
         for (i in 0 until MAX_SINK_PUFFS) {
@@ -940,7 +959,7 @@ fun Modifier.seasonalSnowCap(
     return this.onGloballyPositioned { coords ->
         surface.coords = if (coords.isAttached) coords else null
         if (!coords.isAttached) {
-            state.updateBounds(surface, 0f, 0f, 0f, 0f, 0f, 0f, visible = false, density = density)
+            state.updateBounds(surface, 0f, 0f, 0f, 0f, 0f, 0f, visible = false, density = density, triggerScrollShed = false)
             return@onGloballyPositioned
         }
         val visibleRect = coords.boundsInRoot()
@@ -952,7 +971,7 @@ fun Modifier.seasonalSnowCap(
         val top = min(tl.y, br.y)
         val bottom = max(tl.y, br.y)
         val root = coords.findRootCoordinates()
-        val topExposed = visibleRect.width >= 24f * density &&
+        val topExposed = visibleRect.width >= 20f * density &&
             visibleRect.height >= 12f * density &&
             top >= visibleRect.top - 4f * density &&
             top >= 4f * density
@@ -965,6 +984,8 @@ fun Modifier.seasonalSnowCap(
             top = top,
             right = right,
             bottom = bottom,
+            clipLeft = visibleRect.left,
+            clipRight = visibleRect.right,
             rootW = root.size.width.toFloat(),
             rootH = root.size.height.toFloat(),
             visible = topExposed,
