@@ -25,6 +25,7 @@ class ScrapeService(
     private val library: LibraryStore,
     private val settings: SettingsStore,
     private val scope: CoroutineScope,
+    private val pluginScrapers: () -> List<Pair<cc.xdan.frontend.plugins.PluginScraper, cc.xdan.frontend.plugins.PluginContext>> = { emptyList() },
 ) {
     private val providers: Map<String, ScraperProvider> = listOf(
         SteamGridDb(http), Igdb(http), LibretroThumbnails(http), SteamStore(http),
@@ -35,7 +36,9 @@ class ScrapeService(
     val progress: StateFlow<ScrapeProgress> = _progress.asStateFlow()
     private var job: Job? = null
 
-    fun providerStatus(): List<Pair<String, Boolean>> = providers.values.map { it.name to it.configured(settings.value.scraper) }
+    fun providerStatus(): List<Pair<String, Boolean>> =
+        providers.values.map { it.name to it.configured(settings.value.scraper) } +
+            pluginScrapers().map { (p, ctx) -> p.name to runCatching { p.configured(ctx) }.getOrDefault(false) }
 
     fun scrape(games: List<Game>, force: Boolean = false) {
         val targets = if (force) games else games.filter { !it.scraped }
@@ -80,6 +83,14 @@ class ScrapeService(
             val r = runCatching { p.scrape(game, s) }.getOrNull() ?: continue
             result = result.merge(r)
             if (result.complete) break
+        }
+        if (!result.complete) {
+            for ((scraper, ctx) in pluginScrapers()) {
+                if (!runCatching { scraper.configured(ctx) }.getOrDefault(false)) continue
+                val r = runCatching { scraper.scrape(game, ctx) }.getOrNull() ?: continue
+                result = result.merge(r)
+                if (result.complete) break
+            }
         }
         val assets = if (replace) GameAssets(
             cover = downloader.fetch(result.cover, game, "cover", fresh = true) ?: game.assets.cover,

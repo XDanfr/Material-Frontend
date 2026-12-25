@@ -147,6 +147,7 @@ private fun sectionIcon(s: SettingsSection): ImageVector = when (s) {
     SettingsSection.PLAYBACK -> Icons.Outlined.Tv
     SettingsSection.CONTROLLERS -> Icons.Outlined.Gamepad
     SettingsSection.SCRAPING -> Icons.Outlined.Image
+    SettingsSection.PLUGINS -> Icons.Outlined.Extension
     SettingsSection.BIOS -> Icons.Outlined.Memory
     SettingsSection.ABOUT -> Icons.Outlined.Info
 }
@@ -213,7 +214,9 @@ fun XmbScreen() {
     var renaming by remember { mutableStateOf<Game?>(null) }
     fun gameOptions(g: Game) {
         val fav = if (g.favorite) "Remove from Favourites" else "Add to Favourites"
-        sidebar = Sidebar(g.title, listOf(if (g.installed) "Play" else "Install", fav, "Launch with…", if (g.hidden) "Show in library" else "Hide from library", "Remove from library", "Rename")) { i ->
+        val pluginActions = app.plugins.actionsFor(g)
+        val baseItems = listOf(if (g.installed) "Play" else "Install", fav, "Launch with…", if (g.hidden) "Show in library" else "Hide from library", "Remove from library", "Rename")
+        sidebar = Sidebar(g.title, baseItems + pluginActions.map { it.label }) { i ->
             when (i) {
                 0 -> app.play(g)
                 1 -> app.toggleFavorite(g.id)
@@ -224,6 +227,7 @@ fun XmbScreen() {
                 3 -> app.setHidden(setOf(g.id), !g.hidden)
                 4 -> sidebar = Sidebar("Remove ${g.title}?", listOf("Remove", "Cancel"), focus = 1) { k -> if (k == 0) app.removeGames(setOf(g.id)) }
                 5 -> renaming = g
+                else -> pluginActions.getOrNull(i - baseItems.size)?.run?.invoke()
             }
         }
     }

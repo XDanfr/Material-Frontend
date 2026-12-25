@@ -99,6 +99,7 @@ enum class SettingsSection(val label: String, val icon: ImageVector) {
     PLAYBACK("In-game", Icons.Outlined.Tv),
     CONTROLLERS("Controllers", Icons.Outlined.Gamepad),
     SCRAPING("Scraping", Icons.Outlined.ImageSearch),
+    PLUGINS("Plugins", Icons.Outlined.Extension),
     BIOS("BIOS", Icons.Outlined.Memory),
     ABOUT("About", Icons.Outlined.SettingsApplications);
 

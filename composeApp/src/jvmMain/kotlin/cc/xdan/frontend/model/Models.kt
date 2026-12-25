@@ -205,6 +205,9 @@ data class Settings(
     val minimizeOnExternalLaunch: Boolean = true,
     val reduceMotion: Boolean = false,
     val launchAnimation: Boolean = true,
+    /** Play animated artwork (WebP / APNG / GIF); off, or with reduced motion, shows the first frame. */
+    val animatedArtwork: Boolean = true,
+    /** Material 3 Expressive seasonal snowfall and gradual button snow buildup. */
     val rescanOnStartup: Boolean = true,
     // Theme-specific
     val bigScreenClock: Boolean = true,
@@ -221,6 +224,10 @@ data class Settings(
     val xmbWaves: Boolean = true,
     val xmbBackground: XmbBackground = XmbBackground.WAVES,
     val xmbHints: Boolean = true,
+    /** Plugin IDs explicitly disabled by the user. */
+    val disabledPlugins: Set<String> = emptySet(),
+    /** Per-plugin key/value configuration stored for manifest & JAR plugins. */
+    val pluginConfigs: Map<String, Map<String, String>> = emptyMap(),
 )
 
 

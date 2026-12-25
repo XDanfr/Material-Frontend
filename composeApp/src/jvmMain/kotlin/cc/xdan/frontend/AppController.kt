@@ -74,7 +74,13 @@ class AppController {
     val controllers = ControllerManager()
     val detector = EmulatorDetector()
     val coreInstaller = CoreInstaller(http)
-    val scraper = ScrapeService(http, library, settings, scope)
+    val plugins = cc.xdan.frontend.plugins.PluginManager(
+        http = http,
+        scope = scope,
+        readSettings = { settings.value },
+        onToast = ::toast,
+    )
+    val scraper = ScrapeService(http, library, settings, scope, pluginScrapers = plugins::activeScrapers)
 
     val mode = MutableStateFlow(settings.value.defaultMode)
     val fullscreen = MutableStateFlow(settings.value.startFullscreen)
@@ -136,8 +142,8 @@ class AppController {
         // Pre-branding default accent → brand purple.
         if (settings.value.seedColor == 0xFF5B5BD6) settings.update { it.copy(seedColor = 0xFF6750A4) }
         controllers.nintendoConfirm = settings.value.nintendoConfirm
-        Platforms.setCustom(settings.value.customSystems)
-        scope.launch { settings.state.collect { Platforms.setCustom(it.customSystems); refreshRunnable(); controllers.padBindings = cc.xdan.frontend.input.UiBindings.padOverrides(it.uiPadBindings) } }
+        plugins.reload()
+        scope.launch { settings.state.collect { plugins.syncRegistries(it); refreshRunnable(); controllers.padBindings = cc.xdan.frontend.input.UiBindings.padOverrides(it.uiPadBindings) } }
         // Tests set mf.noControllers: no SDL thread, so nothing native is still running when the test JVM exits.
         if (System.getProperty("mf.noControllers") == null) controllers.start()
         // Pick up games added since last time (new ROMs, newly installed Steam/launcher games).
@@ -277,7 +283,10 @@ class AppController {
             val heroicOwned = if (s.showNotInstalled && s.importLaunchers && "heroic" !in s.disabledLaunchers && "heroic" !in newLaunchers)
                 runCatching { LauncherSources.heroicOwned(launchers.map { it.id }.toSet()).map { g -> existing[g.id]?.copy(installed = false, path = g.path) ?: g } }.getOrDefault(emptyList())
                 else emptyList()
-            val merged = (imported + steam + launchers + keep + notInstalled + heroicOwned).distinctBy { it.id }.filter { it.id !in settings.value.removedGames }
+            val pluginGames = runCatching { plugins.scanLibrarySources() }.getOrDefault(emptyList()).map { g ->
+                existing[g.id]?.let { prev -> prev.copy(path = g.path, installed = g.installed, assets = prev.assets.copy(cover = prev.assets.cover ?: g.assets.cover, hero = prev.assets.hero ?: g.assets.hero, logo = prev.assets.logo ?: g.assets.logo)) } ?: g
+            }
+            val merged = (imported + steam + launchers + keep + notInstalled + heroicOwned + pluginGames).distinctBy { it.id }.filter { it.id !in settings.value.removedGames }
             // Steam's default logo position for each Steam game (your own per-game choice is a separate field and never touched).
             val all = runCatching {
                 val ids = merged.mapNotNull { it.steamAppId }.toSet()
@@ -479,6 +488,7 @@ class AppController {
         }
         when (t) {
             is LaunchTarget.Core -> {
+                plugins.onBeforeLaunch(game)
                 val session = EmulationSession(t.file, game.path, game.id, controllers, s.biosDir?.let(::File) ?: AppPaths.system, s.rewind,
                     InputMaps.resolve(s, game.platformId, game.id), game.platformId, resumeAutoSave = s.autoSaveState)
                 controllers.gameMode = true
@@ -487,9 +497,9 @@ class AppController {
                 session.start()
                 markPlayed(game)
             }
-            is LaunchTarget.External -> launchExternal(game, t, minimizeNow = !showLaunch)
-            is LaunchTarget.Steam -> { Launchers.openSteam(t.appId); markPlayed(game); if (!showLaunch) toast("Opening ${game.title} in Steam") }
-            is LaunchTarget.Uri -> { Launchers.openUri(t.uri); markPlayed(game); if (!showLaunch) toast("Opening ${game.title} in ${t.label}") }
+            is LaunchTarget.External -> { plugins.onBeforeLaunch(game); launchExternal(game, t, minimizeNow = !showLaunch) }
+            is LaunchTarget.Steam -> { plugins.onBeforeLaunch(game); Launchers.openSteam(t.appId); markPlayed(game); if (!showLaunch) toast("Opening ${game.title} in Steam") }
+            is LaunchTarget.Uri -> { plugins.onBeforeLaunch(game); Launchers.openUri(t.uri); markPlayed(game); if (!showLaunch) toast("Opening ${game.title} in ${t.label}") }
             is LaunchTarget.Unavailable -> toast(t.reason)
         }
     }
@@ -509,6 +519,7 @@ class AppController {
             _external.value = null
             if (_launching.value?.game?.id == game.id) _launching.value = null
             minimizeRequests.tryEmit(false)
+            plugins.onAfterExit(game, seconds)
             if (code != 0 && seconds < 5) toast("${t.label} exited immediately (code $code) — check its path and arguments")
         }
     }
@@ -522,7 +533,24 @@ class AppController {
         controllers.gameMode = false
         val seconds = (System.currentTimeMillis() - sessionStart) / 1000
         library.updateGame(s.gameId) { it.copy(playTimeSeconds = it.playTimeSeconds + seconds) }
+        library.get(s.gameId)?.let { plugins.onAfterExit(it, seconds) }
         _session.value = null
+    }
+
+    fun setPluginEnabled(pluginId: String, enabled: Boolean) {
+        updateSettings { s ->
+            val next = if (enabled) s.disabledPlugins - pluginId else s.disabledPlugins + pluginId
+            s.copy(disabledPlugins = next)
+        }
+        plugins.reload()
+        refreshRunnable()
+    }
+
+    fun setPluginSetting(pluginId: String, key: String, value: String) {
+        updateSettings { s ->
+            val current = s.pluginConfigs[pluginId].orEmpty()
+            s.copy(pluginConfigs = s.pluginConfigs + (pluginId to (current + (key to value))))
+        }
     }
 
     private fun markPlayed(game: Game) = library.updateGame(game.id) { it.copy(lastPlayed = System.currentTimeMillis(), playCount = it.playCount + 1) }

@@ -21,7 +21,7 @@ data class EmulatorDef(
 object EmulatorCatalog {
     private val switchArgs = "-f -g \"{rom}\""
 
-    val all: List<EmulatorDef> = listOf(
+    private val builtIn: List<EmulatorDef> = listOf(
         EmulatorDef("retroarch", "RetroArch", listOf("*"), listOf("retroarch"), listOf("RetroArch"), listOf("org.libretro.RetroArch"),
             "-f -L \"{core}\" \"{rom}\"", "https://www.retroarch.com", "Used as a fallback for hardware-rendered cores."),
         EmulatorDef("duckstation", "DuckStation", listOf("psx"), listOf("duckstation-qt-x64-releaseltcg", "duckstation-qt", "duckstation"), listOf("DuckStation"), listOf("org.duckstation.DuckStation"),
@@ -65,6 +65,13 @@ object EmulatorCatalog {
         EmulatorDef("mame", "MAME", listOf("arcade", "neogeo"), listOf("mame", "mame64"), listOf("MAME", "mame"), listOf("org.mamedev.MAME"), "-rompath \"{romdir}\" {romname}"),
     )
 
-    private val byId = all.associateBy { it.id }
-    fun get(id: String): EmulatorDef? = byId[id]
+    @Volatile private var pluginEmulators: List<EmulatorDef> = emptyList()
+
+    fun setPluginEmulators(defs: List<EmulatorDef>) {
+        pluginEmulators = defs
+    }
+
+    val all: List<EmulatorDef> get() = (builtIn + pluginEmulators).distinctBy { it.id }
+
+    fun get(id: String): EmulatorDef? = all.firstOrNull { it.id == id }
 }

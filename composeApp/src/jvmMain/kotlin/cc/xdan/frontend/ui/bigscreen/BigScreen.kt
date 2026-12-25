@@ -274,7 +274,7 @@ fun BigScreen() {
                     else -> {}
                 }
                 is Overlay.Manage -> {
-                    val n = manageItems(top.game, settings).size
+                    val n = manageItems(top.game, settings, app).size
                     when (e.nav) {
                         Nav.UP -> overlays[overlays.lastIndex] = top.copy(focus = (top.focus - 1).coerceAtLeast(0), armedRemove = false)
                         Nav.DOWN -> overlays[overlays.lastIndex] = top.copy(focus = (top.focus + 1).coerceAtMost(n - 1), armedRemove = false)
@@ -411,7 +411,7 @@ fun BigScreen() {
                     onMore = { overlays += Overlay.Manage(games.firstOrNull { it.id == o.game.id } ?: o.game) })
                 is Overlay.LaunchWith -> LaunchWithOverlay(o.game, o.focus) { k -> overlays.clear(); app.play(o.game, k) }
                 is Overlay.Menu -> MenuOverlay(menuItems.map { it.first }, o.focus) { i -> menuItems[i].second(); overlays.clear() }
-                is Overlay.Manage -> MenuOverlay(manageItems(o.game, settings).map { if (it == "Remove from library" && o.armedRemove) "Press again to remove" else it }, o.focus, title = o.game.title) { i ->
+                is Overlay.Manage -> MenuOverlay(manageItems(o.game, settings, app).map { if (it == "Remove from library" && o.armedRemove) "Press again to remove" else it }, o.focus, title = o.game.title) { i ->
                     overlays[overlays.indexOf(o)] = o.copy(focus = i); manageAction(o.copy(focus = i), app, overlays)
                 }
                 is Overlay.ConfirmSpotlight -> MenuOverlay(listOf("Add anyway", "Cancel"), o.focus, title = o.message) { i ->
@@ -917,20 +917,23 @@ internal fun featuredGames(games: List<Game>, mode: cc.xdan.frontend.model.Spotl
     return (wide.ifEmpty { ordered }).take(8)
 }
 
-private fun manageItems(g: Game, s: cc.xdan.frontend.model.Settings) = listOf(if (g.hidden) "Show in library" else "Hide from library", "Rename", "Remove from library",
+private fun manageItems(g: Game, s: cc.xdan.frontend.model.Settings, app: cc.xdan.frontend.AppController) = listOf(if (g.hidden) "Show in library" else "Hide from library", "Rename", "Remove from library",
     // Chosen mode: you pick the list. Other modes: you can only keep a game out.
     if (s.spotlight == cc.xdan.frontend.model.SpotlightMode.CHOSEN) { if (g.id in s.spotlightGames) "Remove from spotlight" else "Add to spotlight" }
     else { if (g.id in s.spotlightHidden) "Show in spotlight" else "Hide from spotlight" },
     "Adjust logo…") +
-    listOfNotNull("Reset logo to default".takeIf { g.logoPin != null || g.logoWidth != null })
+    listOfNotNull("Reset logo to default".takeIf { g.logoPin != null || g.logoWidth != null }) +
+    app.plugins.actionsFor(g).map { it.label }
 
 private fun manageAction(o: Overlay.Manage, app: cc.xdan.frontend.AppController, overlays: MutableList<Overlay>) {
-    when (o.focus) {
-        0 -> { app.setHidden(setOf(o.game.id), !o.game.hidden); overlays.clear() }
-        1 -> overlays += Overlay.Rename(o.game)
-        2 -> if (o.armedRemove) { app.removeGames(setOf(o.game.id)); overlays.clear() }
+    val hasResetLogo = o.game.logoPin != null || o.game.logoWidth != null
+    val pluginStart = if (hasResetLogo) 6 else 5
+    when {
+        o.focus == 0 -> { app.setHidden(setOf(o.game.id), !o.game.hidden); overlays.clear() }
+        o.focus == 1 -> overlays += Overlay.Rename(o.game)
+        o.focus == 2 -> if (o.armedRemove) { app.removeGames(setOf(o.game.id)); overlays.clear() }
              else overlays.indexOfFirst { it is Overlay.Manage }.takeIf { it >= 0 }?.let { overlays[it] = o.copy(armedRemove = true) }
-        3 -> {
+        o.focus == 3 -> {
             val s = app.settings.value
             if (s.spotlight != cc.xdan.frontend.model.SpotlightMode.CHOSEN) { app.toggleSpotlightHidden(o.game.id); overlays.removeAt(overlays.lastIndex) }
             else if (o.game.id !in s.spotlightGames && app.isUnplayable(o.game))
@@ -938,10 +941,14 @@ private fun manageAction(o: Overlay.Manage, app: cc.xdan.frontend.AppController,
             else { app.toggleSpotlight(o.game.id); overlays.removeAt(overlays.lastIndex) }
         }
         // Each press moves the logo to the next spot; this game keeps it whatever the global setting says.
-        4 -> overlays += Overlay.LogoEditor(o.game, o.game.effectiveLogoPin(app.settings.value.logoPin), o.game.effectiveLogoWidth())
-        5 -> {
+        o.focus == 4 -> overlays += Overlay.LogoEditor(o.game, o.game.effectiveLogoPin(app.settings.value.logoPin), o.game.effectiveLogoWidth())
+        hasResetLogo && o.focus == 5 -> {
             app.setLogo(o.game.id, null, null)
             overlays.indexOfFirst { it is Overlay.Manage }.takeIf { it >= 0 }?.let { overlays[it] = o.copy(game = o.game.copy(logoPin = null, logoWidth = null), focus = 4) }
+        }
+        o.focus >= pluginStart -> {
+            app.plugins.actionsFor(o.game).getOrNull(o.focus - pluginStart)?.run?.invoke()
+            overlays.removeAt(overlays.lastIndex)
         }
     }
 }

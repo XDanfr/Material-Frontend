@@ -49,6 +49,7 @@ object AppPaths {
     val states = dir("states")
     val media = dir("media")
     val cache = dir("cache")
+    val plugins = dir("plugins")
     val settingsFile = File(root, "settings.json")
     val libraryFile = File(root, "library.json")
 

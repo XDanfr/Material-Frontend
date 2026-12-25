@@ -67,12 +67,14 @@ fun settingsGroups(mode: UiMode): List<SettingsGroup> {
     val s by app.settings.state.collectAsState()
     val pads by app.controllers.controllers.collectAsState()
     val games by app.library.state.collectAsState()
-    return visibleSections(s).map { section -> SettingsGroup(section, items(app, s, section, mode, pads.size, games.size)) }
+    val loadedPlugins by app.plugins.plugins.collectAsState()
+    return visibleSections(s).map { section -> SettingsGroup(section, items(app, s, section, mode, pads.size, games.size, loadedPlugins)) }
 }
 
-private fun items(app: AppController, s: Settings, section: SettingsSection, mode: UiMode, padCount: Int, gameCount: Int): List<SettingItem> {
+private fun items(app: AppController, s: Settings, section: SettingsSection, mode: UiMode, padCount: Int, gameCount: Int, loadedPlugins: List<cc.xdan.frontend.plugins.LoadedPlugin>): List<SettingItem> {
     fun set(fn: (Settings) -> Settings) = app.updateSettings(fn)
     fun onOff(b: Boolean) = if (b) "On" else "Off"
+    val allAccents = (accentSeeds + app.plugins.contributedAccents()).distinctBy { it.second }
     return when (section) {
         SettingsSection.GENERAL -> listOf(
             when (mode) {
@@ -88,8 +90,8 @@ private fun items(app: AppController, s: Settings, section: SettingsSection, mod
             ChoiceSetting("theme", "Light or dark", null, listOf("Automatic", "Light", "Dark", "Black"),
                 ThemeMode.entries.indexOf(s.themeMode), { i -> set { it.copy(themeMode = ThemeMode.entries[i]) } }),
             ChoiceSetting("accent", "Accent colour", "Used when colour from artwork is off or there's no artwork",
-                accentSeeds.map { it.first }, accentSeeds.indexOfFirst { it.second == s.seedColor }.coerceAtLeast(0),
-                { i -> set { it.copy(seedColor = accentSeeds[i].second) } }, ChoiceStyle.ACCENT, accentSeeds.map { it.second }),
+                allAccents.map { it.first }, allAccents.indexOfFirst { it.second == s.seedColor }.coerceAtLeast(0),
+                { i -> set { it.copy(seedColor = allAccents[i].second) } }, ChoiceStyle.ACCENT, allAccents.map { it.second }),
             ToggleSetting("artworkColour", "Colour from artwork", "Tint the interface from the focused game's box art", s.colorFromArtwork) { v -> set { it.copy(colorFromArtwork = v) } },
             ToggleSetting("reduceMotion", "Reduce motion", "Use the standard (non-bouncy) motion scheme", s.reduceMotion) { v -> set { it.copy(reduceMotion = v) } },
             ToggleSetting("launchAnimation", "Launch animation", "The logo animation when the app opens", s.launchAnimation) { v -> set { it.copy(launchAnimation = v) } },
@@ -103,6 +105,7 @@ private fun items(app: AppController, s: Settings, section: SettingsSection, mod
                 { i -> set { it.copy(logoPin = if (i == 0) null else cc.xdan.frontend.model.LogoPin.steamPins[i - 1]) } }),
             ActionSetting("logoPinReset", "Reset logo position", if (s.logoPin == null) "Already using each game's default" else "Back to each game's Steam default",
                 "Reset", { set { it.copy(logoPin = null) } }),
+            ToggleSetting("animatedArtwork", "Animated artwork", "Play moving covers, heroes and logos · off with reduced motion", s.animatedArtwork) { v -> set { it.copy(animatedArtwork = v) } },
             ToggleSetting("pauseInBackground", "Pause games in the background", "When another app is in front, the built-in player pauses", s.pauseInBackground) { v -> set { it.copy(pauseInBackground = v) } },
             ToggleSetting("minimise", "Minimise while an external emulator runs", null, s.minimizeOnExternalLaunch) { v -> set { it.copy(minimizeOnExternalLaunch = v) } },
         )
@@ -187,6 +190,23 @@ private fun items(app: AppController, s: Settings, section: SettingsSection, mod
             ToggleSetting("heroes", "Download hero art", "Wide banners for Big Screen and details", s.scraper.downloadHeroes) { v -> set { it.copy(scraper = it.scraper.copy(downloadHeroes = v)) } },
             ToggleSetting("autoScrape", "Fetch artwork for new games", null, s.scraper.autoScrapeNew) { v -> set { it.copy(scraper = it.scraper.copy(autoScrapeNew = v)) } },
             ActionSetting("scrapeMissing", "Fetch missing artwork", null, "Fetch", { app.scraper.scrape(app.library.value) }),
+        )
+        SettingsSection.PLUGINS -> listOf(
+            PanelSetting(
+                "pluginsList",
+                "Installed plugins",
+                "Manifest (plugin.json) and JVM JAR extensions in ${AppPaths.plugins.name}/",
+                if (loadedPlugins.isEmpty()) "None installed" else "${loadedPlugins.count { it.enabled }} active · ${loadedPlugins.size} total",
+            ) { PluginsPanel() },
+            ActionSetting("pluginsReload", "Reload plugins", "Re-scan ${AppPaths.plugins.name}/ without restarting", "Reload", {
+                app.plugins.reload()
+                app.toast("Reloaded ${app.plugins.plugins.value.size} plugin(s)")
+            }),
+            ActionSetting("pluginsSample", "Create sample plugin", "Adds HowLongToBeat, PCGamingWiki & Winter Frost accent", "Create", {
+                val file = app.plugins.createSamplePlugin()
+                app.toast("Created sample plugin at ${file.parentFile.name}/plugin.json")
+            }),
+            ActionSetting("pluginsFolder", "Open plugins folder", AppPaths.plugins.path, "Open", { Launchers.reveal(AppPaths.plugins) }),
         )
         SettingsSection.BIOS -> listOf(
             PanelSetting("bios", "BIOS files", "Only systems in your library are listed", s.biosDir ?: AppPaths.system.path) { BiosPanel() },
