@@ -63,6 +63,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.ImageSearch
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -155,6 +156,7 @@ fun LibraryScreen() {
     val scan by app.scan.collectAsState()
 
     var collection by remember { mutableStateOf<Collection>(Collection.All) }
+    var showStats by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf("") }
     var selectedId by remember { mutableStateOf<String?>(null) }
     val multi = remember { mutableStateListOf<String>() }
@@ -199,17 +201,25 @@ fun LibraryScreen() {
                         BrandArtwork(Wordmark.TEXT, Modifier.height(22.dp))
                     }
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        SidebarItem(Collection.All, Icons.Outlined.Apps, games.count { !it.hidden }, collection) { collection = it }
-                        SidebarItem(Collection.Recent, Icons.Outlined.History, games.count { it.lastPlayed != null && !it.hidden }, collection) { collection = it }
-                        SidebarItem(Collection.Favorites, Icons.Outlined.Favorite, games.count { it.favorite && !it.hidden }, collection) { collection = it }
+                        val pickCollection: (Collection) -> Unit = { collection = it; showStats = false }
+                        SidebarItem(Collection.All, Icons.Outlined.Apps, games.count { !it.hidden }, if (showStats) null else collection, pickCollection)
+                        SidebarItem(Collection.Recent, Icons.Outlined.History, games.count { it.lastPlayed != null && !it.hidden }, if (showStats) null else collection, pickCollection)
+                        SidebarItem(Collection.Favorites, Icons.Outlined.Favorite, games.count { it.favorite && !it.hidden }, if (showStats) null else collection, pickCollection)
                         val ports = games.count { it.kind == GameKind.PORT && !it.hidden }
-                        SidebarItem(Collection.Ports, Icons.Outlined.Build, ports, collection) { collection = it }
+                        SidebarItem(Collection.Ports, Icons.Outlined.Build, ports, if (showStats) null else collection, pickCollection)
+                        NavigationDrawerItem(
+                            label = { Text("Stats", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge.reactive(showStats) { copy(wght = 700f, rond = 100f) }) },
+                            icon = { Icon(Icons.Outlined.Insights, null) },
+                            selected = showStats,
+                            onClick = { showStats = true },
+                            modifier = Modifier.height(48.dp),
+                        )
                         Text("Systems", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp))
                         LibraryQuery.platformsIn(games).forEach { (pid, count) ->
-                            SidebarItem(Collection.OfPlatform(pid), platformIcon(pid), count, collection) { collection = it }
+                            SidebarItem(Collection.OfPlatform(pid), platformIcon(pid), count, if (showStats) null else collection, pickCollection)
                         }
-                        if (games.any { it.hidden }) SidebarItem(Collection.Hidden, Icons.Outlined.VisibilityOff, games.count { it.hidden }, collection) { collection = it }
+                        if (games.any { it.hidden }) SidebarItem(Collection.Hidden, Icons.Outlined.VisibilityOff, games.count { it.hidden }, if (showStats) null else collection, pickCollection)
                     }
                     // Background work status.
                     AnimatedVisibility(scrape.running || scan.running) {
@@ -234,8 +244,8 @@ fun LibraryScreen() {
                 // Toolbar
                 Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.width(220.dp)) {
-                        Text(collection.label, style = MaterialTheme.typography.headlineSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${visible.size} games", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (showStats) "Library Stats" else collection.label, style = MaterialTheme.typography.headlineSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (showStats) "${games.count { !it.hidden }} titles tracked" else "${visible.size} games", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     OutlinedTextField(
                         search, { search = it }, Modifier.weight(1f).focusRequester(searchFocus).seasonalSnowCap(cornerInset = 22.dp, maxHeight = 6.dp, seedBias = 5, catchChance = 0.62f),
@@ -266,7 +276,9 @@ fun LibraryScreen() {
                 }
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (visible.isEmpty()) EmptyState(games.isEmpty(), search.isNotBlank(), onSettings = { showSettings = SettingsSection.LIBRARY }, onAddPort = { showAddPort = true })
+                    if (showStats) {
+                        LibraryStatsView(games = games, onSelectGame = { selectedId = it.id })
+                    } else if (visible.isEmpty()) EmptyState(games.isEmpty(), search.isNotBlank(), onSettings = { showSettings = SettingsSection.LIBRARY }, onAddPort = { showAddPort = true })
                     else if (settings.libraryView == LibraryView.GRID) {
                         LazyVerticalGrid(GridCells.Adaptive(168.dp), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 96.dp),
                             horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -324,12 +336,12 @@ private fun handleSelect(g: Game, mods: PointerKeyboardModifiers?, visible: List
 }
 
 @Composable
-private fun SidebarItem(c: Collection, icon: ImageVector, count: Int, current: Collection, onClick: (Collection) -> Unit) {
+private fun SidebarItem(c: Collection, icon: ImageVector, count: Int, current: Collection?, onClick: (Collection) -> Unit) {
     NavigationDrawerItem(
-        label = { Text(c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge.reactive(c.key == current.key) { copy(wght = 700f, rond = 100f) }) },
+        label = { Text(c.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge.reactive(c.key == current?.key) { copy(wght = 700f, rond = 100f) }) },
         icon = { Icon(icon, null) },
         badge = { Text(count.toString(), style = MaterialTheme.typography.labelMedium) },
-        selected = c.key == current.key,
+        selected = c.key == current?.key,
         onClick = { onClick(c) },
         modifier = Modifier.height(48.dp),
     )
