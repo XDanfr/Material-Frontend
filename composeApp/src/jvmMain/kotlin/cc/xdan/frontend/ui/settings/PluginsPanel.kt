@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -24,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import cc.xdan.frontend.data.AppPaths
 import cc.xdan.frontend.emulators.Launchers
 import cc.xdan.frontend.plugins.LoadedPlugin
+import cc.xdan.frontend.plugins.PluginManager
 import cc.xdan.frontend.plugins.PluginSettingKind
 import cc.xdan.frontend.plugins.PluginSettingSpec
 import cc.xdan.frontend.ui.components.seasonalSnowCap
@@ -114,7 +118,69 @@ fun PluginsPanel() {
                     config = settings.pluginConfigs[loaded.manifest.id].orEmpty(),
                     onToggle = { enabled -> app.setPluginEnabled(loaded.manifest.id, enabled) },
                     onSetting = { key, value -> app.setPluginSetting(loaded.manifest.id, key, value) },
+                    onRemove = {
+                        if (app.plugins.removePlugin(loaded.manifest.id)) {
+                            app.toast("Removed ${loaded.manifest.name}")
+                        }
+                    },
                 )
+            }
+        }
+
+        // Starter Templates gallery
+        val installedIds = plugins.map { it.manifest.id }.toSet()
+        Text(
+            "Starter templates",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PluginManager.BuiltInPluginTemplates.forEach { tpl ->
+                val installed = tpl.id in installedIds
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth().seasonalSnowCap(cornerInset = 16.dp, maxHeight = 4.2.dp, seedBias = tpl.id.hashCode(), catchChance = 0.44f),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(tpl.title, style = MaterialTheme.typography.titleSmall)
+                                Text(tpl.badge, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            Text(tpl.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (installed) {
+                            OutlinedButton(
+                                shapes = ButtonDefaults.shapes(),
+                                enabled = false,
+                                onClick = {},
+                            ) {
+                                Icon(Icons.Outlined.Check, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Installed")
+                            }
+                        } else {
+                            FilledTonalButton(
+                                shapes = ButtonDefaults.shapes(),
+                                onClick = {
+                                    app.plugins.installTemplate(tpl.id)
+                                    app.toast("Installed ${tpl.title}")
+                                },
+                                modifier = Modifier.seasonalSnowCap(cornerInset = 12.dp, maxHeight = 3.8.dp, seedBias = tpl.id.hashCode() + 7),
+                            ) {
+                                Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Install")
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -127,6 +193,7 @@ private fun PluginCard(
     config: Map<String, String>,
     onToggle: (Boolean) -> Unit,
     onSetting: (String, String) -> Unit,
+    onRemove: () -> Unit,
 ) {
     val m = plugin.manifest
     Surface(
@@ -145,6 +212,9 @@ private fun PluginCard(
                     Text("${m.name}  ·  v${m.version}", style = MaterialTheme.typography.titleSmall)
                     val meta = listOfNotNull(m.author.takeIf { it.isNotBlank() }?.let { "by $it" }, m.id).joinToString(" · ")
                     if (meta.isNotBlank()) Text(meta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Outlined.DeleteOutline, "Remove plugin", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(checked = plugin.enabled, onCheckedChange = onToggle)
             }

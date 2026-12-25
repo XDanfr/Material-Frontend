@@ -387,37 +387,124 @@ class PluginManager(
     }
 
     /** Scaffolds a ready-to-use example plugin (`web-lookups`) so users can explore and edit plugins immediately. */
-    fun createSamplePlugin(): File {
-        val dir = File(pluginsDir, "web-lookups").also { it.mkdirs() }
-        val sample = PluginManifest(
-            id = "web-lookups",
-            name = "Web Lookups & Frost Accent",
-            version = "1.0.0",
-            author = "Material Frontend",
-            description = "Adds HowLongToBeat & PCGamingWiki quick actions to every game menu plus a Winter Frost accent colour.",
-            accents = listOf(
-                PluginAccent("Winter Frost", "#FF3B7EA1"),
-            ),
-            actions = listOf(
-                PluginGameAction(
-                    id = "hltb",
-                    label = "HowLongToBeat",
-                    url = "https://howlongtobeat.com/?q={title}",
-                ),
-                PluginGameAction(
-                    id = "pcgw",
-                    label = "PCGamingWiki",
-                    url = "https://www.pcgamingwiki.com/w/index.php?search={title}",
-                ),
-            ),
-        )
+    fun createSamplePlugin(): File = installTemplate("web-lookups")
+
+    /** Installs one of the built-in starter plugin templates into [pluginsDir] and reloads. */
+    fun installTemplate(templateId: String): File {
+        val tpl = BuiltInPluginTemplates.firstOrNull { it.id == templateId }
+            ?: throw IllegalArgumentException("Unknown plugin template: $templateId")
+        val dir = File(pluginsDir, tpl.id).also { it.mkdirs() }
         val file = File(dir, "plugin.json")
-        file.writeText(AppJson.encodeToString(PluginManifest.serializer(), sample))
+        file.writeText(AppJson.encodeToString(PluginManifest.serializer(), tpl.manifest))
         reload()
         return file
     }
 
+    /** Removes a plugin folder from disk and reloads the registry. Returns true if removed. */
+    fun removePlugin(pluginId: String): Boolean {
+        val loaded = _plugins.value.firstOrNull { it.manifest.id == pluginId } ?: return false
+        val target = loaded.dir
+        // Safety guard: only delete directories strictly inside pluginsDir.
+        val rootPath = pluginsDir.canonicalFile.toPath()
+        val targetPath = target.canonicalFile.toPath()
+        if (!targetPath.startsWith(rootPath) || targetPath == rootPath) return false
+        val deleted = target.deleteRecursively()
+        reload()
+        return deleted
+    }
+
     companion object {
+        data class PluginTemplate(
+            val id: String,
+            val title: String,
+            val summary: String,
+            val badge: String,
+            val manifest: PluginManifest,
+        )
+
+        val BuiltInPluginTemplates: List<PluginTemplate> = listOf(
+            PluginTemplate(
+                id = "web-lookups",
+                title = "Game Lookup Links",
+                summary = "HowLongToBeat, PCGamingWiki & SteamDB quick links in every game menu + Winter Frost accent.",
+                badge = "Actions + Accent",
+                manifest = PluginManifest(
+                    id = "web-lookups",
+                    name = "Game Lookup Links",
+                    version = "1.0.0",
+                    author = "Material Frontend",
+                    description = "Adds HowLongToBeat, PCGamingWiki, and SteamDB quick actions to every game menu plus a Winter Frost accent colour.",
+                    accents = listOf(PluginAccent("Winter Frost", "#FF3B7EA1")),
+                    actions = listOf(
+                        PluginGameAction(id = "hltb", label = "HowLongToBeat", url = "https://howlongtobeat.com/?q={title}"),
+                        PluginGameAction(id = "pcgw", label = "PCGamingWiki", url = "https://www.pcgamingwiki.com/w/index.php?search={title}"),
+                        PluginGameAction(id = "steamdb", label = "Search SteamDB", url = "https://steamdb.info/search/?a=all&q={title}"),
+                    ),
+                ),
+            ),
+            PluginTemplate(
+                id = "fantasy-consoles",
+                title = "Fantasy Consoles Pack",
+                summary = "Adds PICO-8 (.p8, .p8.png) & TIC-80 (.tic) custom platforms with emulator definitions.",
+                badge = "Platforms + Emulators",
+                manifest = PluginManifest(
+                    id = "fantasy-consoles",
+                    name = "Fantasy Consoles Pack",
+                    version = "1.0.0",
+                    author = "Material Frontend",
+                    description = "Adds PICO-8 and TIC-80 fantasy consoles as first-class platforms with launcher presets.",
+                    platforms = listOf(
+                        cc.xdan.frontend.model.CustomSystem("pico8", "PICO-8", listOf("p8", "png")),
+                        cc.xdan.frontend.model.CustomSystem("tic80", "TIC-80", listOf("tic")),
+                    ),
+                    emulators = listOf(
+                        PluginEmulatorDef("pico8_bin", "PICO-8", listOf("pico8"), listOf("pico8", "pico8.exe"), args = "-run \"{rom}\""),
+                        PluginEmulatorDef("tic80_bin", "TIC-80", listOf("tic80"), listOf("tic80", "tic80.exe"), args = "--fs=\"{romdir}\" --cmd=\"load {rom}&run\""),
+                    ),
+                ),
+            ),
+            PluginTemplate(
+                id = "expressive-accents",
+                title = "Expressive Accents Pack",
+                summary = "Curated Material 3 Expressive accents: Matcha Leaf, Sunset Peach, Midnight Plum & Oceanic Teal.",
+                badge = "4 Accents",
+                manifest = PluginManifest(
+                    id = "expressive-accents",
+                    name = "Expressive Accents Pack",
+                    version = "1.0.0",
+                    author = "Material Frontend",
+                    description = "Adds four seasonal & expressive Material 3 seed colours to Theme settings.",
+                    accents = listOf(
+                        PluginAccent("Matcha Leaf", "#FF5B8A5A"),
+                        PluginAccent("Sunset Peach", "#FFE07A5F"),
+                        PluginAccent("Midnight Plum", "#FF7E57C2"),
+                        PluginAccent("Oceanic Teal", "#FF1E8E8E"),
+                    ),
+                ),
+            ),
+            PluginTemplate(
+                id = "protondb-lookup",
+                title = "ProtonDB & Deck Check",
+                summary = "Quickly check Steam Deck & Linux compatibility ratings on ProtonDB for any PC or Steam title.",
+                badge = "Action",
+                manifest = PluginManifest(
+                    id = "protondb-lookup",
+                    name = "ProtonDB & Deck Check",
+                    version = "1.0.0",
+                    author = "Material Frontend",
+                    description = "Adds a ProtonDB compatibility search action for PC, Steam, and Port titles.",
+                    actions = listOf(
+                        PluginGameAction(
+                            id = "protondb",
+                            label = "Check ProtonDB",
+                            url = "https://www.protondb.com/search?q={title}",
+                            platforms = listOf("pc", "steam"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
         fun hostOsKey(os: HostOs = HostOs.current): String = when (os) {
             HostOs.WINDOWS -> "windows"
             HostOs.MAC -> "mac"

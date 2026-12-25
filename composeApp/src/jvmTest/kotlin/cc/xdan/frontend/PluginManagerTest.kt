@@ -167,8 +167,35 @@ class PluginManagerTest {
         assertTrue(file.isFile)
         assertEquals(1, manager.plugins.value.size)
         assertTrue(manager.plugins.value.first().enabled)
-        assertEquals(2, manager.plugins.value.first().manifest.actions.size)
+        assertEquals(3, manager.plugins.value.first().manifest.actions.size)
         assertEquals(1, manager.contributedAccents().size)
+        dir.deleteRecursively()
+    }
+
+    @Test fun installsAllBuiltInTemplatesAndRemovesCleanly() {
+        val dir = tempDir()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val manager = PluginManager(
+            pluginsDir = dir,
+            dataDir = dir,
+            http = http,
+            scope = scope,
+            readSettings = { Settings() },
+            onToast = {},
+        )
+        PluginManager.BuiltInPluginTemplates.forEach { tpl ->
+            val file = manager.installTemplate(tpl.id)
+            assertTrue(file.isFile, "Expected plugin.json for ${tpl.id}")
+        }
+        assertEquals(PluginManager.BuiltInPluginTemplates.size, manager.plugins.value.size)
+        assertTrue(manager.plugins.value.all { it.enabled && it.error == null })
+        assertTrue(manager.contributedAccents().size >= 5)
+        assertEquals("PICO-8", Platforms.get("pico8").name)
+        assertNotNull(EmulatorCatalog.get("tic80_bin"))
+
+        assertTrue(manager.removePlugin("fantasy-consoles"))
+        assertEquals(PluginManager.BuiltInPluginTemplates.size - 1, manager.plugins.value.size)
+        assertNull(EmulatorCatalog.get("tic80_bin"))
         dir.deleteRecursively()
     }
 
