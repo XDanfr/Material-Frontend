@@ -6,6 +6,7 @@ import cc.xdan.frontend.model.Platforms
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.intOrNull
@@ -47,6 +48,16 @@ object SteamOwned {
             val body = http.get("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/?key=$key&steamid=${steamId64(u)}&include_appinfo=1&include_played_free_games=1").bodyAsText()
             parseOwned(body)
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun testKey(http: HttpClient, key: String): Result<String> {
+        val trimmed = key.trim()
+        if (trimmed.isBlank()) return Result.failure(IllegalArgumentException("Enter an API key first"))
+        return runCatching {
+            val r = http.get("https://api.steampowered.com/ISteamWebAPIUtil/GetSupportedAPIList/v1/?key=$trimmed")
+            if (r.status.isSuccess()) "Valid Steam Web API key"
+            else error("HTTP ${r.status.value} ${r.status.description}")
+        }
     }
 
     fun parseOwned(body: String): List<Owned> =

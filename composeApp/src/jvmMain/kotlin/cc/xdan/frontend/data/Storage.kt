@@ -19,6 +19,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermission
 
 enum class HostOs { WINDOWS, MAC, LINUX;
     companion object {
@@ -52,6 +53,7 @@ object AppPaths {
     val plugins = dir("plugins")
     val settingsFile = File(root, "settings.json")
     val libraryFile = File(root, "library.json")
+    val windowFile = File(root, "window.json")
 
     private fun dir(name: String) = File(root, name).also { it.mkdirs() }
 }
@@ -90,6 +92,42 @@ open class JsonStore<T>(
         runCatching {
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(AppJson.encodeToString(serializer, value))
+            setOwnerOnlyPermissions(tmp)
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            setOwnerOnlyPermissions(file)
+        }.onFailure { System.err.println("Failed to write $file: ${it.message}") }
+    }
+
+    private fun setOwnerOnlyPermissions(target: File) {
+        runCatching {
+            Files.setPosixFilePermissions(
+                target.toPath(),
+                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            )
+        }
+    }
+}
+
+@kotlinx.serialization.Serializable
+data class WindowBounds(
+    val width: Int = 1440,
+    val height: Int = 900,
+    val x: Int? = null,
+    val y: Int? = null,
+    val maximized: Boolean = false,
+)
+
+object WindowBoundsStore {
+    fun load(file: File = AppPaths.windowFile): WindowBounds? = runCatching {
+        if (file.isFile) AppJson.decodeFromString(WindowBounds.serializer(), file.readText()) else null
+    }.getOrNull()
+
+    @Synchronized
+    fun save(bounds: WindowBounds, file: File = AppPaths.windowFile) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(AppJson.encodeToString(WindowBounds.serializer(), bounds))
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         }.onFailure { System.err.println("Failed to write $file: ${it.message}") }
     }

@@ -93,6 +93,24 @@ object RetroAchievements {
         parseProgress(gameId, r.bodyAsText())
     }.getOrNull()
 
+    suspend fun testKey(http: HttpClient, user: String, key: String): Result<String> {
+        val u = user.trim()
+        val k = key.trim()
+        if (u.isBlank() || k.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter both username and Web API key"))
+        }
+        return runCatching {
+            val r = http.get("https://retroachievements.org/API/API_GetUserSummary.php") {
+                parameter("u", u)
+                parameter("y", k)
+            }
+            if (!r.status.isSuccess()) error("HTTP ${r.status.value} ${r.status.description}")
+            val o = json.parseToJsonElement(r.bodyAsText()).jsonObject
+            val display = o["User"]?.jsonPrimitive?.contentOrNull ?: u
+            "Valid · signed in as $display"
+        }
+    }
+
     /** Parses API_GetGameInfoAndUserProgress (Achievements is an object keyed by id). */
     fun parseProgress(gameId: Int, body: String): Progress? {
         val o = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return null

@@ -12,8 +12,10 @@ import java.io.File
 const val PLUGIN_API_VERSION = 1
 
 /**
- * Declarative manifest (`<dataDir>/plugins/<id>/plugin.json`) for Tier 1 (zero-code)
+ * Declarative manifest (`<dataDir>/plugins/<id>/plugin.json`) for Tier 1 (declarative JSON)
  * and Tier 2 (JVM JAR via `ServiceLoader<FrontendPlugin>`) plugins.
+ * Note: declarative manifests can still invoke OS commands, lifecycle hooks, and URLs,
+ * so plugins with executable capabilities require explicit user approval before running.
  */
 @Serializable
 data class PluginManifest(

@@ -65,10 +65,12 @@ object EmulatorCatalog {
         EmulatorDef("mame", "MAME", listOf("arcade", "neogeo"), listOf("mame", "mame64"), listOf("MAME", "mame"), listOf("org.mamedev.MAME"), "-rompath \"{romdir}\" {romname}"),
     )
 
+    val builtInIds: Set<String> by lazy { builtIn.map { it.id }.toSet() }
+
     @Volatile private var pluginEmulators: List<EmulatorDef> = emptyList()
 
     fun setPluginEmulators(defs: List<EmulatorDef>) {
-        pluginEmulators = defs
+        pluginEmulators = defs.filter { it.id !in builtInIds }
     }
 
     val all: List<EmulatorDef> get() = (builtIn + pluginEmulators).distinctBy { it.id }

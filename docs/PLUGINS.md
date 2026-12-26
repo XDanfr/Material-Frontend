@@ -10,7 +10,7 @@ You can open this folder, scaffold a working sample plugin, toggle plugins, edit
 
 ## Tier 1: Declarative JSON Manifest Plugins (`plugin.json`)
 
-Zero code required. Drop a folder containing `plugin.json` into `plugins/`:
+Declarative configuration — no Kotlin/Java code required, though manifests can still declare OS commands, lifecycle hooks, emulators, and URL actions. Plugins with JARs, command actions, hooks, or emulator binaries start pending approval in **Settings → Plugins** and are re-prompted whenever their manifest or JAR contents change. Drop a folder matching the plugin `id` (slug format `[a-z0-9][a-z0-9._-]{0,63}`) containing `plugin.json` into `plugins/`:
 
 ```json
 {
@@ -71,7 +71,9 @@ Supported in action `url`, `command`, `workingDir`, and lifecycle `hooks`:
 - `{playTime}`, `{duration}` (seconds for `afterExit` hooks)
 - `{setting:<key>}` — reads the user's configured value from **Settings → Plugins**
 
-URL templates automatically URL-encode interpolated token values.
+URL templates automatically URL-encode interpolated token values. Only `http://` and `https://` URLs are allowed for plugin actions and hooks.
+
+> **Security note on settings:** Secret plugin settings (`"kind": "SECRET"`) are masked in the UI, but they are stored in plaintext inside `settings.json` (with owner-only permissions on macOS/Linux). Do not enter credentials you are uncomfortable storing locally on disk.
 
 ## Tier 2: JVM JAR Plugins (`ServiceLoader`)
 
@@ -79,6 +81,7 @@ For full programmatic extensions (custom library sources, custom artwork/metadat
 
 1. Implement `cc.xdan.frontend.plugins.FrontendPlugin` (see `PluginApi.kt`).
 2. Register your class name in `META-INF/services/cc.xdan.frontend.plugins.FrontendPlugin`.
-3. Place the compiled `.jar` next to your `plugin.json` (or list relative paths in `"jars": [...]`).
+3. Place the compiled `.jar` next to your `plugin.json` (or list relative paths inside the plugin folder in `"jars": [...]` — paths outside the plugin directory are rejected).
+4. Ensure each `FrontendPlugin.id` matches the manifest `id` (or starts with `<manifest.id>.`).
 
-Each JAR plugin loads in its own isolated `URLClassLoader` and is cleanly unloaded on disable or reload. Errors in a plugin are isolated and displayed in **Settings → Plugins** without crashing the app.
+> **Trust warning:** Each JAR plugin loads in a separate `URLClassLoader` for class separation and unloading — **not** a security sandbox. Tier 2 plugins run with full JVM and operating-system privileges of your user account. Only install and approve plugins from sources you trust. Errors thrown by plugins are caught and displayed in **Settings → Plugins** without crashing the app.

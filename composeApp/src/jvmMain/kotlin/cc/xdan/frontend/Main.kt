@@ -20,8 +20,15 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import cc.xdan.frontend.data.WindowBounds
+import cc.xdan.frontend.data.WindowBoundsStore
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import java.awt.Dimension
+import java.awt.GraphicsEnvironment
 import cc.xdan.frontend.input.Nav
 import cc.xdan.frontend.input.Pad
 import cc.xdan.frontend.model.UiMode
@@ -49,16 +56,58 @@ fun main(args: Array<String>) {
     }
     val windowIcon = iconPng?.let { BitmapPainter(Image.makeFromEncoded(it).toComposeImageBitmap()) }
 
+    @OptIn(FlowPreview::class)
     application {
+        val savedBounds = rememberWindowBounds()
+        val initialPlacement = when {
+            app.fullscreen.value -> WindowPlacement.Fullscreen
+            savedBounds?.maximized == true -> WindowPlacement.Maximized
+            else -> WindowPlacement.Floating
+        }
+        val initialPosition = if (savedBounds?.x != null && savedBounds.y != null && isOnScreen(savedBounds.x, savedBounds.y)) {
+            WindowPosition.Absolute(savedBounds.x.dp, savedBounds.y.dp)
+        } else {
+            WindowPosition.PlatformDefault
+        }
         // Start in the right placement; the sync below would otherwise read the initial Floating and turn fullscreen off.
-        val state = rememberWindowState(width = 1440.dp, height = 900.dp,
-            placement = if (app.fullscreen.value) WindowPlacement.Fullscreen else WindowPlacement.Floating)
+        val state = rememberWindowState(
+            width = (savedBounds?.width ?: 1440).coerceAtLeast(760).dp,
+            height = (savedBounds?.height ?: 900).coerceAtLeast(560).dp,
+            position = initialPosition,
+            placement = initialPlacement,
+        )
+        fun currentBounds(): WindowBounds = WindowBounds(
+            width = state.size.width.value.toInt().coerceAtLeast(760),
+            height = state.size.height.value.toInt().coerceAtLeast(560),
+            x = (state.position as? WindowPosition.Absolute)?.x?.value?.toInt(),
+            y = (state.position as? WindowPosition.Absolute)?.y?.value?.toInt(),
+            maximized = state.placement == WindowPlacement.Maximized,
+        )
         val fullscreen by app.fullscreen.collectAsState()
-        LaunchedEffect(fullscreen) { state.placement = if (fullscreen) WindowPlacement.Fullscreen else WindowPlacement.Floating }
+        LaunchedEffect(fullscreen) {
+            state.placement = if (fullscreen) WindowPlacement.Fullscreen
+            else if (savedBounds?.maximized == true && state.placement == WindowPlacement.Maximized) WindowPlacement.Maximized
+            else WindowPlacement.Floating
+        }
         // Keep in sync when the OS changes it (macOS green button / Globe-F, window manager shortcuts).
         LaunchedEffect(Unit) { snapshotFlow { state.placement }.drop(1).collect { app.fullscreen.value = it == WindowPlacement.Fullscreen } }
+        // Persist window geometry on resize/move (debounced, Floating only so fullscreen/maximized sizes don't overwrite).
+        LaunchedEffect(Unit) {
+            snapshotFlow {
+                if (state.placement == WindowPlacement.Floating) currentBounds()
+                else null
+            }.drop(1).debounce(500).collect { b ->
+                if (b != null) WindowBoundsStore.save(b)
+            }
+        }
         LaunchedEffect(Unit) { app.minimizeRequests.collect { state.isMinimized = it } }
-        LaunchedEffect(Unit) { app.exitRequests.collect { app.shutdown(); exitApplication() } }
+        LaunchedEffect(Unit) {
+            app.exitRequests.collect {
+                WindowBoundsStore.save(currentBounds())
+                app.shutdown()
+                exitApplication()
+            }
+        }
 
         // Compose 1.12 can trip over its own on-screen position bookkeeping ("LayoutNode … not found in RectList")
         // for a single frame. Skip that frame and keep going instead of showing a fatal error; anything else is
@@ -72,14 +121,19 @@ fun main(args: Array<String>) {
                 }
             }) {
         Window(
-            onCloseRequest = { app.shutdown(); exitApplication() },
+            onCloseRequest = {
+                WindowBoundsStore.save(currentBounds())
+                app.shutdown()
+                exitApplication()
+            },
             state = state,
             title = "Material Frontend",
             icon = windowIcon,
             onPreviewKeyEvent = { e -> handleKey(app, e) },
         ) {
-            // Ignore controllers while another window is in front (a Steam game, a browser…).
+            // Enforce sensible minimum size and ignore controllers while another window is in front.
             DisposableEffect(window) {
+                window.minimumSize = Dimension(760, 560)
                 val l = object : java.awt.event.WindowFocusListener {
                     override fun windowGainedFocus(e: java.awt.event.WindowEvent?) { app.onWindowFocus(true) }
                     override fun windowLostFocus(e: java.awt.event.WindowEvent?) { app.onWindowFocus(false) }
@@ -93,6 +147,15 @@ fun main(args: Array<String>) {
         }
     }
 }
+
+private fun rememberWindowBounds(): WindowBounds? = WindowBoundsStore.load()
+
+private fun isOnScreen(x: Int, y: Int): Boolean = runCatching {
+    GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.any { device ->
+        val b = device.defaultConfiguration.bounds
+        x in (b.x - 100)..(b.x + b.width - 100) && y in (b.y - 40)..(b.y + b.height - 100)
+    }
+}.getOrDefault(false)
 
 /** The known Compose layout glitch (see Main): harmless to skip. */
 internal fun isComposeRectGlitch(e: Throwable): Boolean =

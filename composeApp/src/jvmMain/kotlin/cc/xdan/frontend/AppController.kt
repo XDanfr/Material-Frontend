@@ -79,6 +79,14 @@ class AppController {
         scope = scope,
         readSettings = { settings.value },
         onToast = ::toast,
+        onApprove = { id, hash ->
+            updateSettings { s ->
+                s.copy(
+                    approvedPlugins = s.approvedPlugins + (id to hash),
+                    disabledPlugins = s.disabledPlugins - id,
+                )
+            }
+        },
     )
     val scraper = ScrapeService(http, library, settings, scope, pluginScrapers = plugins::activeScrapers)
 
@@ -132,6 +140,11 @@ class AppController {
     private val _scan = MutableStateFlow(ScanState())
     val scan: StateFlow<ScanState> = _scan.asStateFlow()
 
+    private val _scanningEmulators = MutableStateFlow(false)
+    val scanningEmulators: StateFlow<Boolean> = _scanningEmulators.asStateFlow()
+
+    @Volatile private var launchPending = false
+
     val toasts = MutableSharedFlow<String>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     /** Window minimise requests (external emulator launch). */
     val minimizeRequests = MutableSharedFlow<Boolean>(extraBufferCapacity = 2)
@@ -142,7 +155,7 @@ class AppController {
         // Pre-branding default accent → brand purple.
         if (settings.value.seedColor == 0xFF5B5BD6) settings.update { it.copy(seedColor = 0xFF6750A4) }
         controllers.nintendoConfirm = settings.value.nintendoConfirm
-        plugins.reload()
+        plugins.reloadAsync { refreshRunnable() }
         scope.launch { settings.state.collect { plugins.syncRegistries(it); refreshRunnable(); controllers.padBindings = cc.xdan.frontend.input.UiBindings.padOverrides(it.uiPadBindings) } }
         // Tests set mf.noControllers: no SDL thread, so nothing native is still running when the test JVM exits.
         if (System.getProperty("mf.noControllers") == null) controllers.start()
@@ -423,16 +436,22 @@ class AppController {
 
     /** Detect standalone emulators and add new ones (shared by setup, Settings and controller modes). */
     fun scanEmulators() {
+        if (_scanningEmulators.value) return
+        _scanningEmulators.value = true
         scope.launch {
-            val found = detectEmulators()
-            var added = 0
-            updateSettings { s ->
-                val existing = s.emulators.map { it.path }.toSet()
-                val new = found.filter { it.path !in existing }.map { it.toConfig() }
-                added = new.size
-                s.copy(emulators = s.emulators + new)
+            try {
+                val found = detectEmulators()
+                var added = 0
+                updateSettings { s ->
+                    val existing = s.emulators.map { it.path }.toSet()
+                    val new = found.filter { it.path !in existing }.map { it.toConfig() }
+                    added = new.size
+                    s.copy(emulators = s.emulators + new)
+                }
+                toast(if (found.isEmpty()) "No emulators found" else "Found ${found.size} emulator(s), $added new")
+            } finally {
+                _scanningEmulators.value = false
             }
-            toast(if (found.isEmpty()) "No emulators found" else "Found ${found.size} emulator(s), $added new")
         }
     }
 
@@ -477,30 +496,48 @@ class AppController {
 
     fun play(game: Game, launcherKey: String? = null) {
         if (!game.installed) { install(game); return }
-        if (_session.value != null || _external.value != null) { toast("A game is already running"); return }
+        if (_session.value != null || _external.value != null || launchPending) { toast("A game is already running"); return }
         val s = settings.value
         // The full-screen launch screen is a controller-mode thing; the library view keeps its toasts.
         val showLaunch = mode.value != UiMode.LIST
         val t = Launchers.resolve(game, s, launcherKey)
-        if (showLaunch && t !is LaunchTarget.Unavailable) {
+        if (t is LaunchTarget.Unavailable) { toast(t.reason); return }
+        if (showLaunch) {
             val via = if (game.kind == GameKind.PORT) null else t.label
             _launching.value = LaunchingState(game, via, when (t) { is LaunchTarget.Core -> LaunchKind.CORE; is LaunchTarget.External -> LaunchKind.PROCESS; else -> LaunchKind.URI })
         }
-        when (t) {
-            is LaunchTarget.Core -> {
-                plugins.onBeforeLaunch(game)
-                val session = EmulationSession(t.file, game.path, game.id, controllers, s.biosDir?.let(::File) ?: AppPaths.system, s.rewind,
-                    InputMaps.resolve(s, game.platformId, game.id), game.platformId, resumeAutoSave = s.autoSaveState)
-                controllers.gameMode = true
-                sessionStart = System.currentTimeMillis()
-                _session.value = session
-                session.start()
-                markPlayed(game)
+        val executeLaunch: () -> Unit = {
+            when (t) {
+                is LaunchTarget.Core -> {
+                    val session = EmulationSession(t.file, game.path, game.id, controllers, s.biosDir?.let(::File) ?: AppPaths.system, s.rewind,
+                        InputMaps.resolve(s, game.platformId, game.id), game.platformId, resumeAutoSave = s.autoSaveState)
+                    controllers.gameMode = true
+                    sessionStart = System.currentTimeMillis()
+                    _session.value = session
+                    session.start()
+                    markPlayed(game)
+                }
+                is LaunchTarget.External -> launchExternal(game, t, minimizeNow = !showLaunch)
+                is LaunchTarget.Steam -> { Launchers.openSteam(t.appId); markPlayed(game); if (!showLaunch) toast("Opening ${game.title} in Steam") }
+                is LaunchTarget.Uri -> { Launchers.openUri(t.uri); markPlayed(game); if (!showLaunch) toast("Opening ${game.title} in ${t.label}") }
+                is LaunchTarget.Unavailable -> toast(t.reason)
             }
-            is LaunchTarget.External -> { plugins.onBeforeLaunch(game); launchExternal(game, t, minimizeNow = !showLaunch) }
-            is LaunchTarget.Steam -> { plugins.onBeforeLaunch(game); Launchers.openSteam(t.appId); markPlayed(game); if (!showLaunch) toast("Opening ${game.title} in Steam") }
-            is LaunchTarget.Uri -> { plugins.onBeforeLaunch(game); Launchers.openUri(t.uri); markPlayed(game); if (!showLaunch) toast("Opening ${game.title} in ${t.label}") }
-            is LaunchTarget.Unavailable -> toast(t.reason)
+        }
+        if (!plugins.hasBeforeLaunch(game)) {
+            executeLaunch()
+            return
+        }
+        launchPending = true
+        scope.launch {
+            try {
+                plugins.awaitBeforeLaunch(game)
+                withContext(Dispatchers.Main) { executeLaunch() }
+            } catch (err: Throwable) {
+                _launching.value = null
+                toast("Couldn't launch ${game.title}: ${err.message}")
+            } finally {
+                launchPending = false
+            }
         }
     }
 
@@ -542,8 +579,27 @@ class AppController {
             val next = if (enabled) s.disabledPlugins - pluginId else s.disabledPlugins + pluginId
             s.copy(disabledPlugins = next)
         }
-        plugins.reload()
-        refreshRunnable()
+        plugins.reloadAsync { refreshRunnable() }
+    }
+
+    fun approvePlugin(pluginId: String) {
+        val hash = plugins.hashFor(pluginId) ?: return
+        updateSettings { s ->
+            s.copy(
+                approvedPlugins = s.approvedPlugins + (pluginId to hash),
+                disabledPlugins = s.disabledPlugins - pluginId,
+            )
+        }
+        plugins.reloadAsync { refreshRunnable() }
+    }
+
+    fun removePluginAsync(pluginId: String, pluginName: String) {
+        scope.launch(Dispatchers.IO) {
+            if (plugins.removePlugin(pluginId)) {
+                toast("Removed $pluginName")
+                refreshRunnable()
+            }
+        }
     }
 
     fun setPluginSetting(pluginId: String, key: String, value: String) {
@@ -595,6 +651,7 @@ class AppController {
 
     fun shutdown() {
         _session.value?.let { stopSession() }
+        plugins.shutdown()
         settings.save(); library.save()
         controllers.stop()
     }

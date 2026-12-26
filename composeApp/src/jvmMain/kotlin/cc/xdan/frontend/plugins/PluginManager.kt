@@ -18,12 +18,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.net.URI
 import java.net.URLEncoder
 import java.net.URLClassLoader
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.ServiceLoader
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class ResolvedGameAction(
     val pluginId: String,
@@ -33,27 +37,58 @@ data class ResolvedGameAction(
     val run: () -> Unit,
 )
 
+enum class PluginStatus { ACTIVE, DISABLED, PENDING_APPROVAL, MODIFIED, ERROR }
+
 data class LoadedPlugin(
     val dir: File,
     val manifest: PluginManifest,
     val enabled: Boolean,
+    val status: PluginStatus = if (enabled) PluginStatus.ACTIVE else PluginStatus.DISABLED,
     val error: String? = null,
+    val warnings: List<String> = emptyList(),
     val jarEntryCount: Int = 0,
+    val hasJar: Boolean = false,
+    val contentHash: String = "",
+    val requiresApproval: Boolean = false,
 ) {
+    /** Plain-language capability labels shown in Settings -> Plugins. */
     val capabilities: List<String>
         get() = buildList {
-            if (manifest.platforms.isNotEmpty()) add("${manifest.platforms.size} system(s)")
-            if (manifest.emulators.isNotEmpty()) add("${manifest.emulators.size} emulator(s)")
-            if (manifest.accents.isNotEmpty()) add("${manifest.accents.size} accent(s)")
-            if (manifest.actions.isNotEmpty()) add("${manifest.actions.size} action(s)")
-            if (manifest.hooks.beforeLaunch.isNotEmpty() || manifest.hooks.afterExit.isNotEmpty()) add("lifecycle hooks")
-            if (jarEntryCount > 0) add("$jarEntryCount JVM extension(s)")
+            val hasCommands = manifest.actions.any { it.command.isNotEmpty() } ||
+                manifest.hooks.beforeLaunch.any { it.command.isNotEmpty() } ||
+                manifest.hooks.afterExit.any { it.command.isNotEmpty() }
+            val hasHooks = manifest.hooks.beforeLaunch.isNotEmpty() || manifest.hooks.afterExit.isNotEmpty()
+            val hasUrls = manifest.actions.any { !it.url.isNullOrBlank() } ||
+                manifest.hooks.beforeLaunch.any { !it.url.isNullOrBlank() } ||
+                manifest.hooks.afterExit.any { !it.url.isNullOrBlank() }
+            val hasSystemsOrEmus = manifest.platforms.isNotEmpty() || manifest.emulators.isNotEmpty()
+
+            if (hasJar) add(CAP_JVM_CODE)
+            if (hasCommands) add(CAP_COMMANDS)
+            if (hasHooks) add(CAP_HOOKS)
+            if (hasUrls) add(CAP_URLS)
+            if (hasSystemsOrEmus) add(CAP_EMULATORS)
+            if (manifest.accents.isNotEmpty()) add("Adds ${manifest.accents.size} accent(s)")
         }
+
+    companion object {
+        const val CAP_COMMANDS = "Runs commands"
+        const val CAP_HOOKS = "Runs on game launch/exit"
+        const val CAP_JVM_CODE = "Loads JVM code (full access)"
+        const val CAP_URLS = "Opens websites"
+        const val CAP_EMULATORS = "Adds emulators/systems"
+
+        fun isHighRiskCapability(cap: String): Boolean =
+            cap == CAP_JVM_CODE || cap == CAP_COMMANDS || cap == CAP_HOOKS
+    }
 }
 
 /**
- * Discovers, validates, loads, and isolates Tier 1 (declarative JSON) and Tier 2 (JVM JAR) plugins
+ * Discovers, validates, and loads Tier 1 (declarative JSON) and Tier 2 (JVM JAR) plugins
  * from [pluginsDir] (`<dataDir>/plugins/<plugin-id>/plugin.json`).
+ *
+ * Tier 2 JAR plugins load in a separate [URLClassLoader] for class separation and unloading —
+ * this is **not** a security sandbox; approved JARs run with full JVM and user-account privileges.
  */
 class PluginManager(
     private val pluginsDir: File = AppPaths.plugins,
@@ -64,18 +99,54 @@ class PluginManager(
     private val onToast: (String) -> Unit,
     private val hostOs: HostOs = HostOs.current,
     private val openUrl: (String) -> Unit = Launchers::openUri,
+    private val onApprove: ((pluginId: String, hash: String) -> Unit)? = null,
+    private val commandTimeoutSeconds: Long = 15L,
 ) {
     private data class ActiveJarRuntime(
         val pluginId: String,
+        val pluginName: String,
         val classLoader: URLClassLoader,
         val context: PluginContext,
         val instances: List<FrontendPlugin>,
+        val scrapers: List<PluginScraper>,
+        val librarySources: List<PluginLibrarySource>,
+        val gameActions: List<PluginGameActionHandler>,
+        val lifecycleListeners: List<PluginLifecycleListener>,
     )
 
     private val _plugins = MutableStateFlow<List<LoadedPlugin>>(emptyList())
     val plugins: StateFlow<List<LoadedPlugin>> = _plugins.asStateFlow()
 
+    private val _reloading = MutableStateFlow(false)
+    val reloading: StateFlow<Boolean> = _reloading.asStateFlow()
+
+    private val reloadInFlight = AtomicBoolean(false)
+    private val reloadQueued = AtomicBoolean(false)
+
     @Volatile private var activeJars: List<ActiveJarRuntime> = emptyList()
+
+    /** Reloads plugins on [Dispatchers.IO] without blocking the UI thread. Coalesces concurrent calls. */
+    fun reloadAsync(onDone: (() -> Unit)? = null) {
+        if (!reloadInFlight.compareAndSet(false, true)) {
+            reloadQueued.set(true)
+            onDone?.invoke()
+            return
+        }
+        _reloading.value = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                do {
+                    reloadQueued.set(false)
+                    runCatching { reload() }
+                        .onFailure { System.err.println("Plugin reload failed: ${it.message}") }
+                } while (reloadQueued.getAndSet(false))
+            } finally {
+                reloadInFlight.set(false)
+                _reloading.value = false
+                onDone?.invoke()
+            }
+        }
+    }
 
     @Synchronized
     fun reload() {
@@ -84,6 +155,8 @@ class PluginManager(
 
         val settings = readSettings()
         val disabled = settings.disabledPlugins
+        val approved = settings.approvedPlugins
+        val seenIds = mutableSetOf<String>()
         val discovered = mutableListOf<LoadedPlugin>()
         val newRuntimes = mutableListOf<ActiveJarRuntime>()
 
@@ -99,52 +172,194 @@ class PluginManager(
                     dir = dir,
                     manifest = PluginManifest(id = dir.name, name = dir.name, description = "Invalid plugin.json"),
                     enabled = false,
+                    status = PluginStatus.ERROR,
                     error = err.message ?: "Failed to parse plugin.json",
                 )
                 continue
             }
 
-            if (manifest.id.isBlank()) {
-                discovered += LoadedPlugin(dir, manifest.copy(id = dir.name), enabled = false, error = "Plugin id must not be blank")
+            // ID & folder validation
+            if (manifest.id.isBlank() || !PLUGIN_ID_REGEX.matches(manifest.id)) {
+                discovered += LoadedPlugin(
+                    dir = dir,
+                    manifest = manifest.copy(id = dir.name),
+                    enabled = false,
+                    status = PluginStatus.ERROR,
+                    error = "Invalid plugin id '${manifest.id}' (use lowercase letters, digits, '.', '-', '_'; max 64 chars)",
+                )
                 continue
             }
-            if (manifest.apiVersion > PLUGIN_API_VERSION) {
+            if (manifest.id != dir.name) {
                 discovered += LoadedPlugin(
-                    dir,
-                    manifest,
+                    dir = dir,
+                    manifest = manifest,
                     enabled = false,
-                    error = "Requires plugin API v${manifest.apiVersion} (this build supports up to v$PLUGIN_API_VERSION)",
+                    status = PluginStatus.ERROR,
+                    error = "Plugin id '${manifest.id}' must match folder name '${dir.name}'",
+                )
+                continue
+            }
+            if (!seenIds.add(manifest.id)) {
+                discovered += LoadedPlugin(
+                    dir = dir,
+                    manifest = manifest,
+                    enabled = false,
+                    status = PluginStatus.ERROR,
+                    error = "Duplicate plugin id '${manifest.id}'",
+                )
+                continue
+            }
+            if (manifest.apiVersion !in 1..PLUGIN_API_VERSION) {
+                discovered += LoadedPlugin(
+                    dir = dir,
+                    manifest = manifest,
+                    enabled = false,
+                    status = PluginStatus.ERROR,
+                    error = "Requires plugin API v${manifest.apiVersion} (this build supports v1..v$PLUGIN_API_VERSION)",
                 )
                 continue
             }
 
-            val isEnabled = manifest.id !in disabled
-            var loadError: String? = null
-            var jarCount = 0
+            // JAR resolution with strict canonical path containment
+            val (jarFiles, jarResolveError) = resolveJarFiles(dir, manifest)
+            if (jarResolveError != null) {
+                discovered += LoadedPlugin(
+                    dir = dir,
+                    manifest = manifest,
+                    enabled = false,
+                    status = PluginStatus.ERROR,
+                    error = jarResolveError,
+                    hasJar = manifest.jars.isNotEmpty() || jarFiles.isNotEmpty(),
+                )
+                continue
+            }
 
-            if (isEnabled) {
-                val jarFiles = resolveJarFiles(dir, manifest)
-                if (jarFiles.isNotEmpty()) {
-                    runCatching {
-                        val urls = jarFiles.map { it.toURI().toURL() }.toTypedArray()
-                        val loader = URLClassLoader(urls, PluginManager::class.java.classLoader)
-                        val context = buildContext(manifest.id, dir)
-                        val loaded = ServiceLoader.load(FrontendPlugin::class.java, loader).toList()
-                        loaded.forEach { it.onLoad(context) }
-                        jarCount = loaded.size
-                        newRuntimes += ActiveJarRuntime(manifest.id, loader, context, loaded)
-                    }.onFailure { err ->
-                        loadError = "JVM plugin error: ${err.message ?: err::class.simpleName}"
+            // Warnings for built-in platform/emulator collisions (built-ins always win)
+            val warnings = buildList {
+                manifest.platforms.forEach { p ->
+                    if (p.id in Platforms.builtInIds) {
+                        add("Platform '${p.id}' collides with a built-in system and will be ignored")
+                    } else if (Platforms.normalize(p.id) in Platforms.builtInAliases) {
+                        add("Platform alias '${p.id}' collides with a built-in alias; built-in wins")
+                    }
+                }
+                manifest.emulators.forEach { e ->
+                    if (e.id in EmulatorCatalog.builtInIds) {
+                        add("Emulator '${e.id}' collides with a built-in emulator and will be ignored")
                     }
                 }
             }
 
+            val hasJar = jarFiles.isNotEmpty()
+            val needsApproval = requiresApproval(manifest, jarFiles)
+            val hash = computeContentHash(manifestFile, jarFiles)
+            val approvedHash = approved[manifest.id]
+
+            val status: PluginStatus
+            val shouldLoad: Boolean
+            when {
+                needsApproval && approvedHash == null -> {
+                    status = PluginStatus.PENDING_APPROVAL
+                    shouldLoad = false
+                }
+                needsApproval && approvedHash != hash -> {
+                    status = PluginStatus.MODIFIED
+                    shouldLoad = false
+                }
+                manifest.id in disabled -> {
+                    status = PluginStatus.DISABLED
+                    shouldLoad = false
+                }
+                else -> {
+                    status = PluginStatus.ACTIVE
+                    shouldLoad = true
+                }
+            }
+
+            var loadError: String? = null
+            var jarCount = 0
+
+            if (shouldLoad && jarFiles.isNotEmpty()) {
+                var loader: URLClassLoader? = null
+                val initialized = mutableListOf<FrontendPlugin>()
+                try {
+                    val urls = jarFiles.map { it.toURI().toURL() }.toTypedArray()
+                    val createdLoader = URLClassLoader(urls, PluginManager::class.java.classLoader)
+                    loader = createdLoader
+                    val context = buildContext(manifest.id, dir)
+                    val loaded = ServiceLoader.load(FrontendPlugin::class.java, createdLoader).toList()
+
+                    // Validate provider IDs match manifest id (or <manifest.id>.<suffix>) and are unique.
+                    val providerIds = mutableSetOf<String>()
+                    for (instance in loaded) {
+                        val pid = instance.id
+                        if (pid != manifest.id && !pid.startsWith("${manifest.id}.")) {
+                            throw IllegalStateException("JAR plugin id '$pid' does not match manifest id '${manifest.id}'")
+                        }
+                        if (!providerIds.add(pid)) {
+                            throw IllegalStateException("Duplicate JAR plugin id '$pid'")
+                        }
+                    }
+
+                    // Initialize each provider; clean up already-initialized ones on failure.
+                    for (instance in loaded) {
+                        instance.onLoad(context)
+                        initialized += instance
+                    }
+
+                    // Snapshot SPI discovery calls at load time and guard each against plugin exceptions.
+                    val scrapers = initialized.flatMap { plugin ->
+                        runCatching { plugin.scrapers() }
+                            .onFailure { System.err.println("Plugin scrapers() failed (${manifest.id}/${plugin.id}): ${it.message}") }
+                            .getOrDefault(emptyList())
+                    }
+                    val sources = initialized.flatMap { plugin ->
+                        runCatching { plugin.librarySources() }
+                            .onFailure { System.err.println("Plugin librarySources() failed (${manifest.id}/${plugin.id}): ${it.message}") }
+                            .getOrDefault(emptyList())
+                    }
+                    val actions = initialized.flatMap { plugin ->
+                        runCatching { plugin.gameActions() }
+                            .onFailure { System.err.println("Plugin gameActions() failed (${manifest.id}/${plugin.id}): ${it.message}") }
+                            .getOrDefault(emptyList())
+                    }
+                    val listeners = initialized.flatMap { plugin ->
+                        runCatching { plugin.lifecycleListeners() }
+                            .onFailure { System.err.println("Plugin lifecycleListeners() failed (${manifest.id}/${plugin.id}): ${it.message}") }
+                            .getOrDefault(emptyList())
+                    }
+
+                    jarCount = initialized.size
+                    newRuntimes += ActiveJarRuntime(
+                        pluginId = manifest.id,
+                        pluginName = manifest.name,
+                        classLoader = createdLoader,
+                        context = context,
+                        instances = initialized,
+                        scrapers = scrapers,
+                        librarySources = sources,
+                        gameActions = actions,
+                        lifecycleListeners = listeners,
+                    )
+                } catch (err: Throwable) {
+                    initialized.asReversed().forEach { plugin -> runCatching { plugin.onUnload() } }
+                    runCatching { loader?.close() }
+                    loadError = "JVM plugin error: ${err.message ?: err::class.simpleName}"
+                }
+            }
+
+            val finalStatus = if (loadError != null) PluginStatus.ERROR else status
             discovered += LoadedPlugin(
                 dir = dir,
                 manifest = manifest,
-                enabled = isEnabled && loadError == null,
+                enabled = shouldLoad && loadError == null,
+                status = finalStatus,
                 error = loadError,
+                warnings = warnings,
                 jarEntryCount = jarCount,
+                hasJar = hasJar,
+                contentHash = hash,
+                requiresApproval = needsApproval,
             )
         }
 
@@ -152,6 +367,10 @@ class PluginManager(
         _plugins.value = discovered
         syncRegistries(settings)
     }
+
+    /** Approves the current manifest+JAR hash for [pluginId] and returns it, or null if not found. */
+    fun hashFor(pluginId: String): String? =
+        _plugins.value.firstOrNull { it.manifest.id == pluginId }?.contentHash?.takeIf { it.isNotBlank() }
 
     fun syncRegistries(settings: Settings = readSettings()) {
         Platforms.setCustom(settings.customSystems + contributedPlatforms())
@@ -166,16 +385,42 @@ class PluginManager(
         val current = activeJars
         activeJars = emptyList()
         current.forEach { rt ->
-            rt.instances.forEach { plugin -> runCatching { plugin.onUnload() } }
+            rt.instances.asReversed().forEach { plugin -> runCatching { plugin.onUnload() } }
             runCatching { rt.classLoader.close() }
         }
     }
 
-    private fun resolveJarFiles(dir: File, manifest: PluginManifest): List<File> {
+    /** Resolves JAR files while enforcing canonical containment inside [dir]. */
+    private fun resolveJarFiles(dir: File, manifest: PluginManifest): Pair<List<File>, String?> {
+        val rootPath = dir.canonicalFile.toPath()
         if (manifest.jars.isNotEmpty()) {
-            return manifest.jars.map { File(dir, it) }.filter { it.isFile && it.extension.equals("jar", ignoreCase = true) }
+            val resolved = mutableListOf<File>()
+            for (raw in manifest.jars) {
+                val candidate = File(dir, raw)
+                val canonical = runCatching { candidate.canonicalFile }.getOrElse {
+                    return emptyList<File>() to "Invalid JAR path '$raw'"
+                }
+                val targetPath = canonical.toPath()
+                if (!targetPath.startsWith(rootPath) || targetPath == rootPath) {
+                    return emptyList<File>() to "Blocked JAR path outside plugin folder: '$raw'"
+                }
+                if (!canonical.isFile || !canonical.extension.equals("jar", ignoreCase = true)) {
+                    return emptyList<File>() to "Declared JAR not found: '$raw'"
+                }
+                resolved += canonical
+            }
+            return resolved to null
         }
-        return dir.listFiles()?.filter { it.isFile && it.extension.equals("jar", ignoreCase = true) }?.sortedBy { it.name }.orEmpty()
+
+        val discovered = dir.listFiles().orEmpty()
+            .filter { it.extension.equals("jar", ignoreCase = true) }
+            .sortedBy { it.name }
+            .mapNotNull { file ->
+                val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return@mapNotNull null
+                val targetPath = canonical.toPath()
+                if (targetPath.startsWith(rootPath) && targetPath != rootPath && canonical.isFile) canonical else null
+            }
+        return discovered to null
     }
 
     private fun buildContext(pluginId: String, dir: File): PluginContext = object : PluginContext {
@@ -192,10 +437,10 @@ class PluginManager(
     private fun activePlugins(): List<LoadedPlugin> = _plugins.value.filter { it.enabled && it.error == null }
 
     fun contributedPlatforms(): List<CustomSystem> =
-        activePlugins().flatMap { it.manifest.platforms }
+        activePlugins().flatMap { p -> p.manifest.platforms.filter { it.id !in Platforms.builtInIds } }
 
     fun contributedEmulators(): List<EmulatorDef> =
-        activePlugins().flatMap { p -> p.manifest.emulators.map { it.toEmulatorDef() } }
+        activePlugins().flatMap { p -> p.manifest.emulators.filter { it.id !in EmulatorCatalog.builtInIds }.map { it.toEmulatorDef() } }
 
     fun contributedAccents(): List<Pair<String, Long>> =
         activePlugins().flatMap { p ->
@@ -203,16 +448,20 @@ class PluginManager(
         }
 
     fun activeScrapers(): List<Pair<PluginScraper, PluginContext>> =
-        activeJars.flatMap { rt -> rt.instances.flatMap { it.scrapers() }.map { it to rt.context } }
+        activeJars.flatMap { rt -> rt.scrapers.map { it to rt.context } }
 
     suspend fun scanLibrarySources(): List<Game> = withContext(Dispatchers.IO) {
         activeJars.flatMap { rt ->
-            rt.instances.flatMap { plugin ->
-                plugin.librarySources().flatMap { source ->
-                    runCatching { source.scan(rt.context) }
-                        .onFailure { System.err.println("Plugin library scan (${rt.pluginId}/${source.id}): ${it.message}") }
-                        .getOrDefault(emptyList())
-                }
+            rt.librarySources.flatMap { source ->
+                runCatching {
+                    withTimeoutOrNull(SCAN_TIMEOUT_MS) { source.scan(rt.context) }
+                        ?: run {
+                            System.err.println("Plugin library scan timeout (${rt.pluginId}/${source.id})")
+                            emptyList()
+                        }
+                }.onFailure {
+                    System.err.println("Plugin library scan (${rt.pluginId}/${source.id}): ${it.message}")
+                }.getOrDefault(emptyList())
             }
         }
     }
@@ -240,48 +489,71 @@ class PluginManager(
             }
         }
         activeJars.forEach { rt ->
-            val name = _plugins.value.firstOrNull { it.manifest.id == rt.pluginId }?.manifest?.name ?: rt.pluginId
-            rt.instances.forEach { plugin ->
-                plugin.gameActions().forEach { handler ->
-                    if (runCatching { handler.appliesTo(game) }.getOrDefault(false)) {
-                        add(
-                            ResolvedGameAction(
-                                pluginId = rt.pluginId,
-                                pluginName = name,
-                                id = handler.id,
-                                label = handler.label,
-                                run = {
-                                    scope.launch(Dispatchers.IO) {
-                                        runCatching { handler.execute(game, rt.context) }
-                                            .onFailure { onToast("$name (${handler.label}): ${it.message}") }
-                                    }
-                                },
-                            ),
-                        )
-                    }
+            rt.gameActions.forEach { handler ->
+                if (runCatching { handler.appliesTo(game) }.getOrDefault(false)) {
+                    add(
+                        ResolvedGameAction(
+                            pluginId = rt.pluginId,
+                            pluginName = rt.pluginName,
+                            id = handler.id,
+                            label = handler.label,
+                            run = {
+                                scope.launch(Dispatchers.IO) {
+                                    runCatching {
+                                        val completed = withTimeoutOrNull(ACTION_TIMEOUT_MS) {
+                                            handler.execute(game, rt.context)
+                                            true
+                                        } ?: false
+                                        if (!completed) onToast("${rt.pluginName} (${handler.label}) timed out")
+                                    }.onFailure { onToast("${rt.pluginName} (${handler.label}): ${it.message}") }
+                                }
+                            },
+                        ),
+                    )
                 }
             }
         }
     }
 
-    fun onBeforeLaunch(game: Game) {
+    fun hasBeforeLaunch(game: Game): Boolean {
+        if (activeJars.any { it.lifecycleListeners.isNotEmpty() }) return true
+        val osKey = hostOsKey(hostOs)
+        return activePlugins().any { loaded ->
+            loaded.manifest.hooks.beforeLaunch.any { matchesTarget(it.platforms, it.os, game.platformId, osKey) }
+        }
+    }
+
+    /** Runs before-launch hooks and listeners sequentially with a bounded timeout; failures never block launching. */
+    suspend fun awaitBeforeLaunch(game: Game, timeoutMs: Long = BEFORE_LAUNCH_TIMEOUT_MS) = withContext(Dispatchers.IO) {
         val osKey = hostOsKey(hostOs)
         val hooks = activePlugins().mapNotNull { loaded ->
             val cmds = loaded.manifest.hooks.beforeLaunch.filter { matchesTarget(it.platforms, it.os, game.platformId, osKey) }
             if (cmds.isEmpty()) null else Triple(loaded.manifest, cmds, effectiveConfig(loaded.manifest))
         }
-        val listeners = activeJars.flatMap { rt -> rt.instances.flatMap { it.lifecycleListeners() }.map { it to rt.context } }
-        if (hooks.isEmpty() && listeners.isEmpty()) return
+        val listeners = activeJars.flatMap { rt -> rt.lifecycleListeners.map { it to rt.context } }
+        if (hooks.isEmpty() && listeners.isEmpty()) return@withContext
 
-        scope.launch(Dispatchers.IO) {
+        val completed = withTimeoutOrNull(timeoutMs) {
             hooks.forEach { (manifest, cmds, cfg) ->
-                cmds.forEach { cmd -> runHook(manifest.name, cmd, game, durationSeconds = 0L, config = cfg) }
+                cmds.forEach { cmd ->
+                    runCatching { runHook(manifest.name, cmd, game, durationSeconds = 0L, config = cfg) }
+                        .onFailure { System.err.println("Plugin beforeLaunch hook (${manifest.id}): ${it.message}") }
+                }
             }
             listeners.forEach { (listener, ctx) ->
                 runCatching { listener.onBeforeLaunch(game, ctx) }
                     .onFailure { System.err.println("Plugin beforeLaunch (${ctx.pluginId}): ${it.message}") }
             }
+            true
+        } ?: false
+        if (!completed) {
+            System.err.println("Plugin beforeLaunch timed out after ${timeoutMs}ms for ${game.title}")
+            onToast("A before-launch plugin hook timed out — continuing launch")
         }
+    }
+
+    fun onBeforeLaunch(game: Game) {
+        scope.launch(Dispatchers.IO) { awaitBeforeLaunch(game) }
     }
 
     fun onAfterExit(game: Game, durationSeconds: Long) {
@@ -290,7 +562,7 @@ class PluginManager(
             val cmds = loaded.manifest.hooks.afterExit.filter { matchesTarget(it.platforms, it.os, game.platformId, osKey) }
             if (cmds.isEmpty()) null else Triple(loaded.manifest, cmds, effectiveConfig(loaded.manifest))
         }
-        val listeners = activeJars.flatMap { rt -> rt.instances.flatMap { it.lifecycleListeners() }.map { it to rt.context } }
+        val listeners = activeJars.flatMap { rt -> rt.lifecycleListeners.map { it to rt.context } }
         if (hooks.isEmpty() && listeners.isEmpty()) return
 
         scope.launch(Dispatchers.IO) {
@@ -298,8 +570,13 @@ class PluginManager(
                 cmds.forEach { cmd -> runHook(manifest.name, cmd, game, durationSeconds = durationSeconds, config = cfg) }
             }
             listeners.forEach { (listener, ctx) ->
-                runCatching { listener.onAfterExit(game, durationSeconds, ctx) }
-                    .onFailure { System.err.println("Plugin afterExit (${ctx.pluginId}): ${it.message}") }
+                runCatching {
+                    val done = withTimeoutOrNull(AFTER_EXIT_TIMEOUT_MS) {
+                        listener.onAfterExit(game, durationSeconds, ctx)
+                        true
+                    } ?: false
+                    if (!done) System.err.println("Plugin afterExit timeout (${ctx.pluginId})")
+                }.onFailure { System.err.println("Plugin afterExit (${ctx.pluginId}): ${it.message}") }
             }
         }
     }
@@ -316,6 +593,11 @@ class PluginManager(
         val urlTemplate = action.url?.takeIf { it.isNotBlank() }
         if (urlTemplate != null) {
             val resolved = expandTemplate(urlTemplate, game, durationSeconds = 0L, config = config, urlEncode = true)
+            if (!isAllowedPluginUrl(resolved)) {
+                System.err.println("Plugin URL blocked ($pluginName/${action.id}): $resolved")
+                onToast("$pluginName: blocked non-http(s) URL")
+                return
+            }
             runCatching { openUrl(resolved) }
                 .onSuccess { action.toast?.takeIf { it.isNotBlank() }?.let(onToast) }
                 .onFailure { onToast("$pluginName: couldn't open URL (${it.message})") }
@@ -346,6 +628,10 @@ class PluginManager(
         val urlTemplate = hook.url?.takeIf { it.isNotBlank() }
         if (urlTemplate != null) {
             val resolved = expandTemplate(urlTemplate, game, durationSeconds, config, urlEncode = true)
+            if (!isAllowedPluginUrl(resolved)) {
+                System.err.println("Plugin hook URL blocked ($pluginName): $resolved")
+                return
+            }
             runCatching { openUrl(resolved) }
             return
         }
@@ -373,13 +659,47 @@ class PluginManager(
                 wd?.let { directory(it) }
                 redirectErrorStream(true)
             }.start()
-            val finished = proc.waitFor(15, TimeUnit.SECONDS)
+            // Drain merged output in a daemon thread with a bounded tail buffer so pipes never deadlock.
+            val tail = StringBuilder()
+            val drainer = Thread({
+                runCatching {
+                    val buf = CharArray(2048)
+                    proc.inputStream.bufferedReader().use { reader ->
+                        while (true) {
+                            val n = reader.read(buf)
+                            if (n < 0) break
+                            synchronized(tail) {
+                                tail.append(buf, 0, n)
+                                if (tail.length > MAX_OUTPUT_TAIL) {
+                                    tail.delete(0, tail.length - MAX_OUTPUT_TAIL)
+                                }
+                            }
+                        }
+                    }
+                }
+            }, "mf-plugin-drain").apply {
+                isDaemon = true
+                start()
+            }
+            val finished = proc.waitFor(commandTimeoutSeconds, TimeUnit.SECONDS)
             if (!finished) {
-                onToast("$pluginName ($label) is running in the background")
-            } else if (proc.exitValue() == 0) {
-                successToast?.takeIf { it.isNotBlank() }?.let(onToast)
+                runCatching { proc.descendants().forEach { it.destroy() } }
+                proc.destroy()
+                if (!proc.waitFor(2, TimeUnit.SECONDS)) {
+                    runCatching { proc.descendants().forEach { it.destroyForcibly() } }
+                    proc.destroyForcibly()
+                }
+                drainer.join(500)
+                onToast("$pluginName ($label) timed out after ${commandTimeoutSeconds}s and was stopped")
             } else {
-                onToast("$pluginName ($label) exited with code ${proc.exitValue()}")
+                drainer.join(500)
+                if (proc.exitValue() == 0) {
+                    successToast?.takeIf { it.isNotBlank() }?.let(onToast)
+                } else {
+                    val lastLine = synchronized(tail) { tail.toString() }.lineSequence().lastOrNull { it.isNotBlank() }
+                    val detail = lastLine?.take(120)?.let { " — $it" }.orEmpty()
+                    onToast("$pluginName ($label) exited with code ${proc.exitValue()}$detail")
+                }
             }
         }.onFailure { err ->
             onToast("$pluginName ($label) failed: ${err.message}")
@@ -389,13 +709,17 @@ class PluginManager(
     /** Scaffolds a ready-to-use example plugin (`web-lookups`) so users can explore and edit plugins immediately. */
     fun createSamplePlugin(): File = installTemplate("web-lookups")
 
-    /** Installs one of the built-in starter plugin templates into [pluginsDir] and reloads. */
+    /** Installs one of the built-in starter plugin templates into [pluginsDir], approves its hash, and reloads. */
     fun installTemplate(templateId: String): File {
         val tpl = BuiltInPluginTemplates.firstOrNull { it.id == templateId }
             ?: throw IllegalArgumentException("Unknown plugin template: $templateId")
         val dir = File(pluginsDir, tpl.id).also { it.mkdirs() }
         val file = File(dir, "plugin.json")
         file.writeText(AppJson.encodeToString(PluginManifest.serializer(), tpl.manifest))
+        if (requiresApproval(tpl.manifest, emptyList())) {
+            val hash = computeContentHash(file, emptyList())
+            onApprove?.invoke(tpl.id, hash)
+        }
         reload()
         return file
     }
@@ -414,6 +738,16 @@ class PluginManager(
     }
 
     companion object {
+        const val SCAN_TIMEOUT_MS = 30_000L
+        const val ACTION_TIMEOUT_MS = 30_000L
+        const val BEFORE_LAUNCH_TIMEOUT_MS = 5_000L
+        const val AFTER_EXIT_TIMEOUT_MS = 10_000L
+        private const val MAX_OUTPUT_TAIL = 8 * 1024
+
+        val PLUGIN_ID_REGEX = Regex("^[a-z0-9][a-z0-9._-]{0,63}$")
+        private val allowedUrlSchemes = setOf("http", "https")
+        private val templateToken = Regex("\\{(id|title|rom|romdir|romname|platform|platformName|playTime|duration|setting:([^}]+))\\}")
+
         data class PluginTemplate(
             val id: String,
             val title: String,
@@ -505,6 +839,30 @@ class PluginManager(
             ),
         )
 
+        fun requiresApproval(manifest: PluginManifest, jarFiles: List<File>): Boolean =
+            jarFiles.isNotEmpty() ||
+                manifest.actions.any { it.command.isNotEmpty() } ||
+                manifest.hooks.beforeLaunch.isNotEmpty() ||
+                manifest.hooks.afterExit.isNotEmpty() ||
+                manifest.emulators.isNotEmpty()
+
+        fun computeContentHash(manifestFile: File, jarFiles: List<File>): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            digest.update("manifest:".toByteArray(StandardCharsets.UTF_8))
+            if (manifestFile.isFile) digest.update(manifestFile.readBytes())
+            jarFiles.sortedBy { it.name }.forEach { jar ->
+                digest.update("\njar:${jar.name}:".toByteArray(StandardCharsets.UTF_8))
+                digest.update(jar.readBytes())
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        fun isAllowedPluginUrl(raw: String): Boolean = runCatching {
+            val uri = URI(raw)
+            val scheme = uri.scheme?.lowercase() ?: return false
+            scheme in allowedUrlSchemes && !uri.host.isNullOrBlank()
+        }.getOrDefault(false)
+
         fun hostOsKey(os: HostOs = HostOs.current): String = when (os) {
             HostOs.WINDOWS -> "windows"
             HostOs.MAC -> "mac"
@@ -517,8 +875,7 @@ class PluginManager(
             return platOk && osOk
         }
 
-        private val settingToken = Regex("\\{setting:([^}]+)\\}")
-
+        /** Single-pass template expansion — substituted values are never rescanned. */
         fun expandTemplate(
             template: String,
             game: Game,
@@ -529,18 +886,23 @@ class PluginManager(
             val file = File(game.path)
             val platformName = Platforms.get(game.platformId).name
             fun enc(v: String) = if (urlEncode) URLEncoder.encode(v, StandardCharsets.UTF_8) else v
-            var out = template
-                .replace("{id}", enc(game.id))
-                .replace("{title}", enc(game.title))
-                .replace("{rom}", enc(game.path))
-                .replace("{romdir}", enc(file.parent.orEmpty()))
-                .replace("{romname}", enc(file.nameWithoutExtension))
-                .replace("{platform}", enc(game.platformId))
-                .replace("{platformName}", enc(platformName))
-                .replace("{playTime}", durationSeconds.takeIf { it > 0 }?.toString() ?: game.playTimeSeconds.toString())
-                .replace("{duration}", durationSeconds.toString())
-            out = settingToken.replace(out) { m -> enc(config[m.groupValues[1]].orEmpty()) }
-            return out
+            return templateToken.replace(template) { m ->
+                when (val token = m.groupValues[1]) {
+                    "id" -> enc(game.id)
+                    "title" -> enc(game.title)
+                    "rom" -> enc(game.path)
+                    "romdir" -> enc(file.parent.orEmpty())
+                    "romname" -> enc(file.nameWithoutExtension)
+                    "platform" -> enc(game.platformId)
+                    "platformName" -> enc(platformName)
+                    "playTime" -> (durationSeconds.takeIf { it > 0 } ?: game.playTimeSeconds).toString()
+                    "duration" -> durationSeconds.toString()
+                    else -> {
+                        if (token.startsWith("setting:")) enc(config[m.groupValues[2]].orEmpty())
+                        else m.value
+                    }
+                }
+            }
         }
     }
 }

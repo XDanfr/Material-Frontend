@@ -93,7 +93,7 @@ class ScreenshotTest {
         // Settings → General (shared list, accent chips) in the Library view.
         val general = ImageComposeScene(1440, 1000, Density(1f), coroutineContext = TestFrames) {
             CompositionLocalProvider(LocalApp provides app, LocalArtworkSeed provides remember { mutableStateOf(null) }) {
-                MaterialFrontendTheme(app.settings.value, null) { SettingsScreen(onBack = {}, initial = SettingsSection.GENERAL) }
+                MaterialFrontendTheme(app.settings.value, null) { SettingsScreen(onBack = {}, initial = SettingsSection.APPEARANCE) }
             }
         }
         var gt = 0L

@@ -21,7 +21,10 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Gamepad
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.material.icons.automirrored.outlined.ViewQuilt
+import androidx.compose.material.icons.outlined.DeveloperBoard
+import androidx.compose.material.icons.outlined.Tune
+import cc.xdan.frontend.ui.settings.HeaderSetting
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -140,11 +143,12 @@ private data class Category(val title: String, val icon: ImageVector, val items:
 private data class Sidebar(val title: String, val options: List<String>, val focus: Int = 0, val current: Int? = null, val onPick: (Int) -> Unit)
 
 private fun sectionIcon(s: SettingsSection): ImageVector = when (s) {
-    SettingsSection.GENERAL -> Icons.Outlined.Palette
-    SettingsSection.THEME -> Icons.Outlined.Wallpaper
+    SettingsSection.APPEARANCE -> Icons.Outlined.Palette
+    SettingsSection.BEHAVIOUR -> Icons.Outlined.Tune
+    SettingsSection.THEME -> Icons.AutoMirrored.Outlined.ViewQuilt
     SettingsSection.LIBRARY -> Icons.Outlined.Folder
     SettingsSection.EMULATORS -> Icons.Outlined.SportsEsports
-    SettingsSection.CORES -> Icons.Outlined.Extension
+    SettingsSection.CORES -> Icons.Outlined.DeveloperBoard
     SettingsSection.PLAYBACK -> Icons.Outlined.Tv
     SettingsSection.CONTROLLERS -> Icons.Outlined.Gamepad
     SettingsSection.SCRAPING -> Icons.Outlined.Image
@@ -154,6 +158,7 @@ private fun sectionIcon(s: SettingsSection): ImageVector = when (s) {
 }
 
 private fun valueOf(item: SettingItem): String = when (item) {
+    is HeaderSetting -> ""
     is ToggleSetting -> if (item.value) "On" else "Off"
     is ChoiceSetting -> item.selectedLabel
     is ActionSetting -> item.button
@@ -175,7 +180,10 @@ fun XmbScreen() {
     val settingsCategory = Category("Settings", Icons.Outlined.Settings, buildList {
         add(ActionItem("Library view", "Switch theme · mouse & keyboard", Icons.Outlined.GridView) { app.mode.value = UiMode.LIST; app.fullscreen.value = false })
         add(ActionItem("Big Screen", "Switch theme · controller shelves", Icons.Outlined.Tv) { app.mode.value = UiMode.BIGSCREEN })
-        groups.forEach { g -> add(PageItem(g.section, g.section.labelFor(UiMode.XMB) + " Settings", g.items.take(3).joinToString(" · ") { it.title }, sectionIcon(g.section))) }
+        groups.forEach { g ->
+            val preview = g.items.filterNot { it is HeaderSetting }.take(3).joinToString(" · ") { it.title }
+            add(PageItem(g.section, g.section.labelFor(UiMode.XMB) + " Settings", preview, sectionIcon(g.section)))
+        }
     })
     val gameCategories = remember(games) {
         val visible = games.filter { !it.hidden }
@@ -209,7 +217,7 @@ fun XmbScreen() {
     if (cat > categories.lastIndex) cat = categories.lastIndex
     val current = categories.getOrNull(cat)
     val focusedItem = current?.items?.getOrNull(itemIdx[cat] ?: 0)
-    val pageItems = groups.firstOrNull { it.section == page }?.items.orEmpty()
+    val pageItems = groups.firstOrNull { it.section == page }?.items.orEmpty().filterNot { it is HeaderSetting }
     ArtworkSeedEffect((focusedItem as? GameItem)?.game?.assets?.cover)
 
     var renaming by remember { mutableStateOf<Game?>(null) }
@@ -234,9 +242,11 @@ fun XmbScreen() {
     }
     fun openSetting(item: SettingItem, section: SettingsSection) {
         sidebar = when (item) {
-            is ToggleSetting -> Sidebar(item.title, listOf("On", "Off"), if (item.value) 0 else 1, if (item.value) 0 else 1) { i -> item.onChange(i == 0) }
+            is HeaderSetting -> null
+            is ToggleSetting -> if (!item.enabled) null else Sidebar(item.title, listOf("On", "Off"), if (item.value) 0 else 1, if (item.value) 0 else 1) { i -> item.onChange(i == 0) }
             is ChoiceSetting -> Sidebar(item.title, item.labels, item.selected, item.selected) { i -> item.onSelect(i) }
-            is ActionSetting -> if (item.destructive || item.confirm != null) Sidebar(item.confirm ?: item.title, listOf(item.button, "Cancel"), focus = 1) { i -> if (i == 0) item.run() }
+            is ActionSetting -> if (!item.enabled || item.busy) null
+                else if (item.destructive || item.confirm != null) Sidebar(item.confirm ?: item.title, listOf(item.button, "Cancel"), focus = 1) { i -> if (i == 0) item.run() }
                 else { item.run(); null }
             is PanelSetting -> { app.editInLibraryView(section); null }
             is InfoSetting -> null

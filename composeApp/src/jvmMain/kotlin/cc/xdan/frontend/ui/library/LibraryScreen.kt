@@ -185,7 +185,7 @@ fun LibraryScreen() {
         when {
             mod && e.key == Key.K -> { showPalette = true; true }
             mod && e.key == Key.F -> { searchFocus.requestFocus(); true }
-            mod && e.key == Key.Comma -> { showSettings = SettingsSection.GENERAL; true }
+            mod && e.key == Key.Comma -> { showSettings = SettingsSection.APPEARANCE; true }
             e.key == Key.Escape && multi.isNotEmpty() -> { multi.clear(); true }
             e.key == Key.Escape && selectedId != null -> { selectedId = null; true }
             else -> false
@@ -289,7 +289,7 @@ fun LibraryScreen() {
                             modifier = Modifier.seasonalSnowCap(cornerInset = 10.dp, maxHeight = 3.8.dp, shedVersion = bsShed, seedBias = 13),
                         ) { Icon(Icons.Outlined.Tv, "Big Screen") }
                     }
-                    Tip("Settings (Ctrl+,)") { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showSettings = SettingsSection.GENERAL }) { Icon(Icons.Outlined.Settings, "Settings") } }
+                    Tip("Settings (Ctrl+,)") { IconButton(shapes = IconButtonDefaults.shapes(), onClick = { showSettings = SettingsSection.APPEARANCE }) { Icon(Icons.Outlined.Settings, "Settings") } }
                 }
 
                 Box(Modifier.weight(1f).fillMaxWidth()) {

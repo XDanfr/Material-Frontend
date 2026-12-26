@@ -43,7 +43,7 @@ class SettingsSyncTest {
     fun sameSettingsEverywhere() {
         if (System.getenv("MF_DATA_DIR") == null) return
         val app = AppController()
-        app.updateSettings { it.copy(usage = Usage.BOTH, themeMode = ThemeMode.SYSTEM) }
+        app.updateSettings { it.copy(usage = Usage.BOTH, themeMode = ThemeMode.SYSTEM, reduceMotion = false) }
         val list = groups(app, UiMode.LIST); val big = groups(app, UiMode.BIGSCREEN); val xmb = groups(app, UiMode.XMB)
         assertEquals(keys(list), keys(big)); assertEquals(keys(list), keys(xmb))
         // Theme-specific sections differ per mode.
@@ -51,14 +51,21 @@ class SettingsSyncTest {
         assertTrue(theme(list) != theme(big) && theme(big) != theme(xmb))
 
         // A controller press in one mode changes the shared value.
-        val dark = big.first { it.section == SettingsSection.GENERAL }.items.first { it.key == "theme" } as ChoiceSetting
-        activateSetting(dark, Nav.RIGHT, null, {}, {}, SettingsSection.GENERAL)
+        val dark = big.first { it.section == SettingsSection.APPEARANCE }.items.first { it.key == "theme" } as ChoiceSetting
+        activateSetting(dark, Nav.RIGHT, null, {}, {}, SettingsSection.APPEARANCE)
         assertEquals(ThemeMode.LIGHT, app.settings.value.themeMode)
-        val motion = xmb.first { it.section == SettingsSection.GENERAL }.items.first { it.key == "reduceMotion" } as ToggleSetting
-        activateSetting(motion, Nav.CONFIRM, null, {}, {}, SettingsSection.GENERAL)
+        val motion = xmb.first { it.section == SettingsSection.APPEARANCE }.items.first { it.key == "reduceMotion" } as ToggleSetting
+        activateSetting(motion, Nav.CONFIRM, null, {}, {}, SettingsSection.APPEARANCE)
         assertTrue(app.settings.value.reduceMotion)
         // …and every mode now shows it.
-        assertTrue((groups(app, UiMode.LIST).first { it.section == SettingsSection.GENERAL }.items.first { it.key == "reduceMotion" } as ToggleSetting).value)
+        val motionNow = groups(app, UiMode.LIST).first { it.section == SettingsSection.APPEARANCE }.items.first { it.key == "reduceMotion" } as ToggleSetting
+        assertTrue(motionNow.value)
+
+        // Controller Left=off, Right=on for toggles (item 21).
+        activateSetting(motionNow, Nav.RIGHT, null, {}, {}, SettingsSection.APPEARANCE)
+        assertTrue(app.settings.value.reduceMotion)
+        activateSetting(motionNow, Nav.LEFT, null, {}, {}, SettingsSection.APPEARANCE)
+        assertFalse(app.settings.value.reduceMotion)
 
         // PC-games-only users don't see emulation sections.
         app.updateSettings { it.copy(usage = Usage.GAMES) }

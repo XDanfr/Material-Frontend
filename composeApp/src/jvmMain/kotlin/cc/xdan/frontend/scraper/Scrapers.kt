@@ -126,6 +126,20 @@ class SteamGridDb(private val http: HttpClient) : ScraperProvider {
 
     private fun first(o: JsonObject?) = o?.arr("data")?.firstOrNull()?.jsonObject?.get("url").str()
 
+    companion object {
+        suspend fun testKey(http: HttpClient, key: String): Result<String> {
+            val trimmed = key.trim()
+            if (trimmed.isBlank()) return Result.failure(IllegalArgumentException("Enter an API key first"))
+            return runCatching {
+                val r = http.get("https://www.steamgriddb.com/api/v2/search/autocomplete/portal") {
+                    header("Authorization", "Bearer $trimmed")
+                }
+                if (r.status.isSuccess()) "Valid SteamGridDB key"
+                else error("HTTP ${r.status.value} ${r.status.description}")
+            }
+        }
+    }
+
     override suspend fun scrape(game: Game, s: ScraperSettings): ScrapeResult? {
         val key = s.steamGridDbKey
         val steamId = game.steamAppId
@@ -151,6 +165,27 @@ class Igdb(private val http: HttpClient) : ScraperProvider {
     override val name = "IGDB"
     override fun configured(s: ScraperSettings) = s.igdbClientId.isNotBlank() && s.igdbClientSecret.isNotBlank()
     @Volatile private var token: Pair<String, Long>? = null
+
+    companion object {
+        suspend fun testKey(http: HttpClient, clientId: String, clientSecret: String): Result<String> {
+            val id = clientId.trim()
+            val secret = clientSecret.trim()
+            if (id.isBlank() || secret.isBlank()) {
+                return Result.failure(IllegalArgumentException("Enter both Client ID and Client Secret"))
+            }
+            return runCatching {
+                val r = http.post("https://id.twitch.tv/oauth2/token") {
+                    parameter("client_id", id)
+                    parameter("client_secret", secret)
+                    parameter("grant_type", "client_credentials")
+                }
+                if (!r.status.isSuccess()) error("HTTP ${r.status.value} ${r.status.description}")
+                val o = json.parseToJsonElement(r.bodyAsText()).jsonObject
+                if (o["access_token"].str().isNullOrBlank()) error("No access token returned")
+                "Valid IGDB / Twitch credentials"
+            }
+        }
+    }
 
     private suspend fun token(s: ScraperSettings): String? {
         token?.takeIf { it.second > System.currentTimeMillis() }?.let { return it.first }

@@ -173,7 +173,11 @@ fun DetailPane(game: Game, onClose: () -> Unit, modifier: Modifier = Modifier) {
                             if (game.logoPin != null || game.logoWidth != null) DropdownMenuItem(text = { Text("Reset logo to default") }, onClick = { app.setLogo(game.id, null, null); moreOpen = false })
                             DropdownMenuItem(text = { Text("Re-fetch artwork") }, onClick = { app.scraper.scrape(listOf(game), force = true); moreOpen = false })
                             if (File(game.path).exists()) DropdownMenuItem(text = { Text("Show in folder") }, onClick = { Launchers.reveal(File(game.path)); moreOpen = false })
-                            val pluginActions = app.plugins.actionsFor(game)
+                            val loadedPlugins by app.plugins.plugins.collectAsState()
+                            val settingsState by app.settings.state.collectAsState()
+                            val pluginActions = remember(game.id, loadedPlugins, settingsState.pluginConfigs) {
+                                app.plugins.actionsFor(game)
+                            }
                             if (pluginActions.isNotEmpty()) {
                                 HorizontalDivider()
                                 pluginActions.forEach { act ->
