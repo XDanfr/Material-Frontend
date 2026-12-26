@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ScrapeProgress(val running: Boolean = false, val done: Int = 0, val total: Int = 0, val current: String? = null)
 
@@ -87,7 +88,13 @@ class ScrapeService(
         if (!result.complete) {
             for ((scraper, ctx) in pluginScrapers()) {
                 if (!runCatching { scraper.configured(ctx) }.getOrDefault(false)) continue
-                val r = runCatching { scraper.scrape(game, ctx) }.getOrNull() ?: continue
+                val r = runCatching {
+                    withTimeoutOrNull(PLUGIN_SCRAPE_TIMEOUT_MS) { scraper.scrape(game, ctx) }
+                        ?: run {
+                            System.err.println("Plugin scraper timeout (${ctx.pluginId}/${scraper.id}) for ${game.title}")
+                            null
+                        }
+                }.getOrNull() ?: continue
                 result = result.merge(r)
                 if (result.complete) break
             }
@@ -113,5 +120,9 @@ class ScrapeService(
                 scraped = true,
             )
         }
+    }
+
+    companion object {
+        const val PLUGIN_SCRAPE_TIMEOUT_MS = 20_000L
     }
 }

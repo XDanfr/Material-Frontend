@@ -242,7 +242,7 @@ fun ButtonGlyph(pad: Pad, family: ControllerFamily, modifier: Modifier = Modifie
         }
     } else {
         val round = face && family != ControllerFamily.KEYBOARD
-        val shape = if (round) CircleShape else RoundedCornerShape(8.dp)
+        val shape = if (round) CircleShape else MaterialTheme.shapes.extraSmall
         Box(
             modifier.height(26.dp).widthIn(min = 26.dp).background(cs.inverseSurface, shape).padding(horizontal = if (round) 0.dp else 8.dp),
             contentAlignment = Alignment.Center,
@@ -257,7 +257,7 @@ fun ButtonGlyph(pad: Pad, family: ControllerFamily, modifier: Modifier = Modifie
 /** Bottom hint bar: glyph + action label pairs, matching the active controller. */
 @Composable
 fun HintBar(hints: List<Pair<Pad, String>>, family: ControllerFamily, modifier: Modifier = Modifier) {
-    Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f), shape = RoundedCornerShape(28.dp)) {
+    Surface(modifier, color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.92f), shape = MaterialTheme.shapes.extraLarge) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
             // A hint with an empty label shares the next hint's label (e.g. LB RB  Tabs).
             val groups = ArrayList<Pair<List<Pad>, String>>(); var pending = ArrayList<Pad>()
@@ -342,7 +342,7 @@ fun PlacedLogo(logo: androidx.compose.ui.graphics.ImageBitmap?, title: String, p
         val clear = androidx.compose.ui.graphics.painter.ColorPainter(androidx.compose.ui.graphics.Color.Transparent)
         val w = maxWidth * widthFraction.coerceIn(0.08f, 1f)
         // Editor: outline the logo's area so size changes are visible even when the art is small or missing.
-        val bounds = if (showBounds) Modifier.border(2.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp)) else Modifier
+        val bounds = if (showBounds) Modifier.border(2.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.7f), MaterialTheme.shapes.extraSmall) else Modifier
         androidx.compose.foundation.Image(logo?.let { androidx.compose.ui.graphics.painter.BitmapPainter(it) } ?: clear, title,
             // A 2:1 box that scales as a whole, so square/tall logos (common on SteamGridDB) grow and shrink too.
             Modifier.align(a).width(w).height((w * 0.5f).coerceAtMost(maxHeight)).then(if (logo != null) bounds else Modifier),

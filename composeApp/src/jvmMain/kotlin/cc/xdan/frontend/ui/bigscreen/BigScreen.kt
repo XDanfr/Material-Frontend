@@ -138,8 +138,13 @@ private sealed interface Overlay {
     data class Details(val game: Game, val focus: Int = 0) : Overlay
     data class LaunchWith(val game: Game, val focus: Int = 0) : Overlay
     data class Menu(val focus: Int = 0) : Overlay
-    /** Hide / rename / remove for one game. */
-    data class Manage(val game: Game, val focus: Int = 0, val armedRemove: Boolean = false) : Overlay
+    /** Hide / rename / remove for one game (plugin actions snapshotted on open). */
+    data class Manage(
+        val game: Game,
+        val focus: Int = 0,
+        val armedRemove: Boolean = false,
+        val pluginActions: List<cc.xdan.frontend.plugins.ResolvedGameAction> = emptyList(),
+    ) : Overlay
     data class Rename(val game: Game) : Overlay
     data object Search : Overlay
     /** Move the logo between the 3×3 presets with the D-pad; LB/RB size it from its anchor. */
@@ -276,7 +281,7 @@ fun BigScreen() {
                     else -> {}
                 }
                 is Overlay.Manage -> {
-                    val n = manageItems(top.game, settings, app).size
+                    val n = manageItems(top.game, settings, top.pluginActions).size
                     when (e.nav) {
                         Nav.UP -> overlays[overlays.lastIndex] = top.copy(focus = (top.focus - 1).coerceAtLeast(0), armedRemove = false)
                         Nav.DOWN -> overlays[overlays.lastIndex] = top.copy(focus = (top.focus + 1).coerceAtMost(n - 1), armedRemove = false)
@@ -328,8 +333,8 @@ fun BigScreen() {
                     Nav.SEARCH -> overlays += Overlay.Search
                     else -> {}
                 } else when (e.nav) {
-                    Nav.PREV_TAB -> tab = Tab.entries[(tab.ordinal + Tab.entries.size - 1) % Tab.entries.size]
-                    Nav.NEXT_TAB -> tab = Tab.entries[(tab.ordinal + 1) % Tab.entries.size]
+                    Nav.PREV_TAB -> if (tab != Tab.SETTINGS) tab = Tab.entries[(tab.ordinal + Tab.entries.size - 1) % Tab.entries.size]
+                    Nav.NEXT_TAB -> if (tab != Tab.SETTINGS) tab = Tab.entries[(tab.ordinal + 1) % Tab.entries.size]
                     Nav.MENU, Nav.GUIDE -> overlays += Overlay.Menu()
                     Nav.SEARCH -> overlays += Overlay.Search
                     Nav.BACK -> if (tab != Tab.HOME) tab = Tab.HOME
@@ -398,7 +403,7 @@ fun BigScreen() {
                 Overlay.Search -> listOf(Pad.SOUTH to "Select", Pad.WEST to "Delete", Pad.START to "Results", Pad.EAST to "Back")
                 null -> if (powerFocus) listOf(Pad.SOUTH to "Power options", Pad.LEFT to "Tabs")
                         else if (barFocus) listOf(Pad.LEFT to "Switch tab", Pad.DOWN to "Back to content")
-                        else if (tab == Tab.SETTINGS) listOf(Pad.SOUTH to "Change", Pad.LEFT to "Value", Pad.LB to "", Pad.RB to "Tabs", Pad.EAST to "Home")
+                        else if (tab == Tab.SETTINGS) listOf(Pad.SOUTH to "Change", Pad.LEFT to "Value", Pad.LB to "", Pad.RB to "Section", Pad.EAST to "Home")
                         else listOf(Pad.SOUTH to "Details", Pad.WEST to "Favourite", Pad.NORTH to "Search", Pad.LB to "", Pad.RB to "Tabs", Pad.START to "Menu")
             }.map { (p, l) -> (if (settings.nintendoConfirm && p == Pad.SOUTH) Pad.EAST else if (settings.nintendoConfirm && p == Pad.EAST) Pad.SOUTH else p) to l },
             family, Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
@@ -410,10 +415,13 @@ fun BigScreen() {
                 is Overlay.Details -> DetailsOverlay(games.firstOrNull { it.id == o.game.id } ?: o.game, o.focus,
                     onAction = { i -> overlays[overlays.indexOf(o)] = o.copy(focus = i) }, onBack = { overlays.remove(o) },
                     onPlay = { overlays.clear(); app.play(o.game) }, onLaunchWith = { overlays += Overlay.LaunchWith(o.game) },
-                    onMore = { overlays += Overlay.Manage(games.firstOrNull { it.id == o.game.id } ?: o.game) })
+                    onMore = {
+                        val g = games.firstOrNull { it.id == o.game.id } ?: o.game
+                        overlays += Overlay.Manage(g, pluginActions = app.plugins.actionsFor(g))
+                    })
                 is Overlay.LaunchWith -> LaunchWithOverlay(o.game, o.focus) { k -> overlays.clear(); app.play(o.game, k) }
                 is Overlay.Menu -> MenuOverlay(menuItems.map { it.first }, o.focus) { i -> menuItems[i].second(); overlays.clear() }
-                is Overlay.Manage -> MenuOverlay(manageItems(o.game, settings, app).map { if (it == "Remove from library" && o.armedRemove) "Press again to remove" else it }, o.focus, title = o.game.title) { i ->
+                is Overlay.Manage -> MenuOverlay(manageItems(o.game, settings, o.pluginActions).map { if (it == "Remove from library" && o.armedRemove) "Press again to remove" else it }, o.focus, title = o.game.title) { i ->
                     overlays[overlays.indexOf(o)] = o.copy(focus = i); manageAction(o.copy(focus = i), app, overlays)
                 }
                 is Overlay.ConfirmSpotlight -> MenuOverlay(listOf("Add anyway", "Cancel"), o.focus, title = o.message) { i ->
@@ -967,13 +975,13 @@ internal fun featuredGames(games: List<Game>, mode: cc.xdan.frontend.model.Spotl
     return (wide.ifEmpty { ordered }).take(8)
 }
 
-private fun manageItems(g: Game, s: cc.xdan.frontend.model.Settings, app: cc.xdan.frontend.AppController) = listOf(if (g.hidden) "Show in library" else "Hide from library", "Rename", "Remove from library",
+private fun manageItems(g: Game, s: cc.xdan.frontend.model.Settings, pluginActions: List<cc.xdan.frontend.plugins.ResolvedGameAction>) = listOf(if (g.hidden) "Show in library" else "Hide from library", "Rename", "Remove from library",
     // Chosen mode: you pick the list. Other modes: you can only keep a game out.
     if (s.spotlight == cc.xdan.frontend.model.SpotlightMode.CHOSEN) { if (g.id in s.spotlightGames) "Remove from spotlight" else "Add to spotlight" }
     else { if (g.id in s.spotlightHidden) "Show in spotlight" else "Hide from spotlight" },
     "Adjust logo…") +
     listOfNotNull("Reset logo to default".takeIf { g.logoPin != null || g.logoWidth != null }) +
-    app.plugins.actionsFor(g).map { it.label }
+    pluginActions.map { it.label }
 
 private fun manageAction(o: Overlay.Manage, app: cc.xdan.frontend.AppController, overlays: MutableList<Overlay>) {
     val hasResetLogo = o.game.logoPin != null || o.game.logoWidth != null
@@ -997,7 +1005,7 @@ private fun manageAction(o: Overlay.Manage, app: cc.xdan.frontend.AppController,
             overlays.indexOfFirst { it is Overlay.Manage }.takeIf { it >= 0 }?.let { overlays[it] = o.copy(game = o.game.copy(logoPin = null, logoWidth = null), focus = 4) }
         }
         o.focus >= pluginStart -> {
-            app.plugins.actionsFor(o.game).getOrNull(o.focus - pluginStart)?.run?.invoke()
+            o.pluginActions.getOrNull(o.focus - pluginStart)?.run?.invoke()
             overlays.removeAt(overlays.lastIndex)
         }
     }

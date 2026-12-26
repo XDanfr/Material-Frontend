@@ -29,8 +29,8 @@ class XmbNavTest {
         fun press(nav: Nav, pad: Pad? = null) { app.controllers.onKey(nav, pad, true); pump(4); app.controllers.onKey(nav, pad, false); pump(30) }
         fun shot(name: String) = out?.let { File(it, "$name.png").writeBytes(scene.renderTolerant(t).encodeToData(EncodedImageFormat.PNG)!!.bytes) }
         pump(60)
-        // Settings category → "Library view", "Big Screen", General, XMB (theme) page.
-        press(Nav.LEFT); repeat(3) { press(Nav.DOWN) }
+        // Settings category → "Library view", "Big Screen", Appearance, Behaviour, XMB (this view) page.
+        press(Nav.LEFT); repeat(4) { press(Nav.DOWN) }
         press(Nav.CONFIRM, Pad.SOUTH)
         shot("xmb-page")
         press(Nav.CONFIRM, Pad.SOUTH)   // Background → sidebar

@@ -160,12 +160,25 @@ object Platforms {
         pcStore("itch", "itch.io", "itch.io"),
     )
 
+    /** Built-in platform IDs (plugins cannot override these). */
+    val builtInIds: Set<String> by lazy { builtIn.map { it.id }.toSet() }
+
+    /** Normalised built-in aliases (plugins cannot override these). */
+    val builtInAliases: Set<String> by lazy {
+        buildSet {
+            builtIn.forEach { p ->
+                p.aliases.forEach { add(normalize(it)) }
+                add(normalize(p.id))
+            }
+        }
+    }
+
     /** Systems the user described themselves (unknown emulators: name + file extensions). */
     @Volatile private var custom: List<Platform> = emptyList()
     @Volatile private var cache: Triple<Map<String, Platform>, Map<String, Platform>, Map<String, Platform>>? = null
 
     fun setCustom(systems: List<CustomSystem>) {
-        custom = systems.map { c ->
+        custom = systems.filter { it.id !in builtInIds }.map { c ->
             Platform(c.id, c.name, c.name, "Custom", 0, c.extensions.map { it.lowercase().removePrefix(".") }.toSet(),
                 setOf(c.name, c.id), null, null, null)
         }
@@ -176,8 +189,12 @@ object Platforms {
 
     private fun maps(): Triple<Map<String, Platform>, Map<String, Platform>, Map<String, Platform>> = cache ?: run {
         val list = all
-        val byId = list.associateBy { it.id }
-        val alias = buildMap { list.forEach { p -> p.aliases.forEach { put(normalize(it), p) }; put(normalize(p.id), p) } }
+        // Built-ins always win ID and alias collisions.
+        val byId = (custom + builtIn).associateBy { it.id }
+        val alias = buildMap {
+            custom.forEach { p -> p.aliases.forEach { put(normalize(it), p) }; put(normalize(p.id), p) }
+            builtIn.forEach { p -> p.aliases.forEach { put(normalize(it), p) }; put(normalize(p.id), p) }
+        }
         // Generic extensions never identify a system on their own (only inside a folder named after one).
         val unique = list.flatMap { p -> p.extensions.map { it to p } }.groupBy({ it.first }, { it.second })
             .filterValues { it.size == 1 }.mapValues { it.value.first() }.filterKeys { it !in GENERIC_EXTENSIONS }

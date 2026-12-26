@@ -125,7 +125,7 @@ fun AddEmulatorDialog(onDismiss: () -> Unit) {
                         LazyColumn(Modifier.heightIn(max = 280.dp)) {
                             items(list, key = { it.id }) { d ->
                                 Text(d.name + "  ·  " + d.platforms.joinToString { if (it == "*") "All" else Platforms.get(it).shortName },
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable {
+                                    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable {
                                         def = d; name = d.name; args = d.args; step = AddStep.CONFIRM
                                     }.padding(12.dp), style = MaterialTheme.typography.bodyLarge)
                             }

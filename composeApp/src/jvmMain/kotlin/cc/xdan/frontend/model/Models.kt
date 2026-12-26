@@ -227,7 +227,9 @@ data class Settings(
     val xmbHints: Boolean = true,
     /** Plugin IDs explicitly disabled by the user. */
     val disabledPlugins: Set<String> = emptySet(),
-    /** Per-plugin key/value configuration stored for manifest & JAR plugins. */
+    /** Approved SHA-256 hashes (manifest + JAR bytes) for plugins with executable/emulator capabilities. */
+    val approvedPlugins: Map<String, String> = emptyMap(),
+    /** Per-plugin key/value configuration stored for manifest & JAR plugins (plaintext on disk). */
     val pluginConfigs: Map<String, Map<String, String>> = emptyMap(),
 )
 
