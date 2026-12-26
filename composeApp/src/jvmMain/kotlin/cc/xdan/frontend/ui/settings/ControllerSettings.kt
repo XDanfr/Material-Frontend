@@ -116,13 +116,13 @@ fun ControllerSettings(mode: UiMode, active: Boolean, modifier: Modifier = Modif
     val app = LocalApp.current
     val groups = settingsGroups(mode)
     val rows = groups.flatMap { g -> g.items.mapIndexed { i, it -> CtlRow(it, g.section, i == 0) } }
-    var focus by remember { mutableIntStateOf(0) }
+    var focus by remember { mutableIntStateOf(rows.indexOfFirst { isFocusable(it.item) }.coerceAtLeast(0)) }
     var armed by remember { mutableStateOf<String?>(null) }
     val latestRows by rememberUpdatedState(rows)
     val list = rememberLazyListState()
 
-    // Clamp focus when rows shrink or initial row is a header.
-    LaunchedEffect(rows.size) {
+    // Clamp focus when rows change or land on a header.
+    LaunchedEffect(rows.map { it.item.key }) {
         if (rows.isEmpty()) {
             focus = 0
             armed = null

@@ -342,6 +342,22 @@ fun SettingsScreen(onBack: () -> Unit, initial: SettingsSection = SettingsSectio
                                     style = MaterialTheme.typography.titleMediumEmphasized,
                                     modifier = Modifier.weight(1f),
                                 )
+                                OutlinedTextField(
+                                    value = search,
+                                    onValueChange = { search = it },
+                                    placeholder = { Text("Search") },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(18.dp)) },
+                                    trailingIcon = if (search.isNotEmpty()) {
+                                        {
+                                            IconButton(onClick = { search = "" }) {
+                                                Icon(Icons.Outlined.Close, "Clear search", Modifier.size(18.dp))
+                                            }
+                                        }
+                                    } else null,
+                                    singleLine = true,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.width(220.dp),
+                                )
                             }
                         }
                         Box(Modifier.weight(1f).fillMaxWidth()) {

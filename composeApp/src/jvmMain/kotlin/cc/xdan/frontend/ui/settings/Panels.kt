@@ -148,14 +148,18 @@ fun CommitTextField(
     onDraftChange: ((String) -> Unit)? = null,
 ) {
     var draft by remember(value) { mutableStateOf(value) }
+    var dirty by remember(value) { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(false) }
     var hadFocus by remember { mutableStateOf(false) }
     val latestDraft by rememberUpdatedState(draft)
+    val latestDirty by rememberUpdatedState(dirty)
     val latestValue by rememberUpdatedState(value)
     val latestOnCommit by rememberUpdatedState(onCommit)
 
     fun commit() {
+        if (!latestDirty) return
         val next = latestDraft.trim().let { if (maxLength != null) it.take(maxLength) else it }
+        dirty = false
         if (next != latestValue) latestOnCommit(next)
         if (draft != next) draft = next
     }
@@ -169,6 +173,7 @@ fun CommitTextField(
         onValueChange = { raw ->
             val clamped = if (maxLength != null) raw.take(maxLength) else raw
             draft = clamped
+            dirty = true
             onDraftChange?.invoke(clamped)
         },
         label = { Text(label) },

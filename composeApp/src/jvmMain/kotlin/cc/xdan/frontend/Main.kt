@@ -9,6 +9,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.key.KeyEvent
@@ -58,7 +61,7 @@ fun main(args: Array<String>) {
 
     @OptIn(FlowPreview::class)
     application {
-        val savedBounds = rememberWindowBounds()
+        val savedBounds = remember { WindowBoundsStore.load() }
         val initialPlacement = when {
             app.fullscreen.value -> WindowPlacement.Fullscreen
             savedBounds?.maximized == true -> WindowPlacement.Maximized
@@ -76,13 +79,19 @@ fun main(args: Array<String>) {
             position = initialPosition,
             placement = initialPlacement,
         )
-        fun currentBounds(): WindowBounds = WindowBounds(
+        var lastFloating by remember { mutableStateOf(savedBounds ?: WindowBounds()) }
+        fun captureFloating(): WindowBounds = WindowBounds(
             width = state.size.width.value.toInt().coerceAtLeast(760),
             height = state.size.height.value.toInt().coerceAtLeast(560),
             x = (state.position as? WindowPosition.Absolute)?.x?.value?.toInt(),
             y = (state.position as? WindowPosition.Absolute)?.y?.value?.toInt(),
-            maximized = state.placement == WindowPlacement.Maximized,
+            maximized = false,
         )
+        fun boundsToSave(): WindowBounds = when (state.placement) {
+            WindowPlacement.Floating -> captureFloating()
+            WindowPlacement.Maximized -> lastFloating.copy(maximized = true)
+            WindowPlacement.Fullscreen -> lastFloating
+        }
         val fullscreen by app.fullscreen.collectAsState()
         LaunchedEffect(fullscreen) {
             state.placement = if (fullscreen) WindowPlacement.Fullscreen
@@ -94,16 +103,19 @@ fun main(args: Array<String>) {
         // Persist window geometry on resize/move (debounced, Floating only so fullscreen/maximized sizes don't overwrite).
         LaunchedEffect(Unit) {
             snapshotFlow {
-                if (state.placement == WindowPlacement.Floating) currentBounds()
+                if (state.placement == WindowPlacement.Floating) captureFloating()
                 else null
             }.drop(1).debounce(500).collect { b ->
-                if (b != null) WindowBoundsStore.save(b)
+                if (b != null) {
+                    lastFloating = b
+                    WindowBoundsStore.save(b)
+                }
             }
         }
         LaunchedEffect(Unit) { app.minimizeRequests.collect { state.isMinimized = it } }
         LaunchedEffect(Unit) {
             app.exitRequests.collect {
-                WindowBoundsStore.save(currentBounds())
+                WindowBoundsStore.save(boundsToSave())
                 app.shutdown()
                 exitApplication()
             }
@@ -122,7 +134,7 @@ fun main(args: Array<String>) {
             }) {
         Window(
             onCloseRequest = {
-                WindowBoundsStore.save(currentBounds())
+                WindowBoundsStore.save(boundsToSave())
                 app.shutdown()
                 exitApplication()
             },
@@ -147,8 +159,6 @@ fun main(args: Array<String>) {
         }
     }
 }
-
-private fun rememberWindowBounds(): WindowBounds? = WindowBoundsStore.load()
 
 private fun isOnScreen(x: Int, y: Int): Boolean = runCatching {
     GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.any { device ->

@@ -323,6 +323,28 @@ class PluginManagerTest {
         assertFalse(expandedUrl.contains("SUPER_SECRET_TOKEN"))
     }
 
+    @Test fun flagsSecretTemplateReferenceAsHighRiskAndRequiresApproval() {
+        val dir = tempDir()
+        val pluginDir = File(dir, "secret-url").also { it.mkdirs() }
+        val manifest = PluginManifest(
+            id = "secret-url",
+            name = "Secret URL",
+            settings = listOf(PluginSettingSpec("apiKey", "API Key", kind = PluginSettingKind.SECRET)),
+            actions = listOf(PluginGameAction(id = "send", label = "Send", url = "https://example.com/?k={setting:apiKey}")),
+        )
+        File(pluginDir, "plugin.json").writeText(AppJson.encodeToString(PluginManifest.serializer(), manifest))
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val manager = PluginManager(dir, dir, http, scope, readSettings = { Settings() }, onToast = {})
+        manager.reload()
+        val loaded = manager.plugins.value.single()
+        assertEquals(PluginStatus.PENDING_APPROVAL, loaded.status)
+        assertFalse(loaded.enabled)
+        assertTrue(LoadedPlugin.CAP_SECRETS in loaded.capabilities)
+        assertTrue(LoadedPlugin.isHighRiskCapability(LoadedPlugin.CAP_SECRETS))
+        dir.deleteRecursively()
+    }
+
     @Test fun validatesIdsAndProtectsBuiltInPlatformsAndEmulators() {
         val dir = tempDir()
         var settings = Settings()

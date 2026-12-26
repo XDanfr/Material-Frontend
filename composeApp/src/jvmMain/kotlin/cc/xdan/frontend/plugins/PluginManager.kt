@@ -11,6 +11,7 @@ import cc.xdan.frontend.model.Game
 import cc.xdan.frontend.model.Platforms
 import cc.xdan.frontend.model.Settings
 import io.ktor.client.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +27,7 @@ import java.net.URLClassLoader
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.ServiceLoader
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -51,7 +53,7 @@ data class LoadedPlugin(
     val contentHash: String = "",
     val requiresApproval: Boolean = false,
 ) {
-    /** Plain-language capability labels shown in Settings -> Plugins. */
+    /** Plain-language capability labels derived purely from manifest + JAR presence (truthful in every state). */
     val capabilities: List<String>
         get() = buildList {
             val hasCommands = manifest.actions.any { it.command.isNotEmpty() } ||
@@ -62,10 +64,12 @@ data class LoadedPlugin(
                 manifest.hooks.beforeLaunch.any { !it.url.isNullOrBlank() } ||
                 manifest.hooks.afterExit.any { !it.url.isNullOrBlank() }
             val hasSystemsOrEmus = manifest.platforms.isNotEmpty() || manifest.emulators.isNotEmpty()
+            val usesSecrets = PluginManager.referencesSecretSetting(manifest)
 
             if (hasJar) add(CAP_JVM_CODE)
             if (hasCommands) add(CAP_COMMANDS)
             if (hasHooks) add(CAP_HOOKS)
+            if (usesSecrets) add(CAP_SECRETS)
             if (hasUrls) add(CAP_URLS)
             if (hasSystemsOrEmus) add(CAP_EMULATORS)
             if (manifest.accents.isNotEmpty()) add("Adds ${manifest.accents.size} accent(s)")
@@ -75,11 +79,12 @@ data class LoadedPlugin(
         const val CAP_COMMANDS = "Runs commands"
         const val CAP_HOOKS = "Runs on game launch/exit"
         const val CAP_JVM_CODE = "Loads JVM code (full access)"
+        const val CAP_SECRETS = "Uses saved secrets"
         const val CAP_URLS = "Opens websites"
         const val CAP_EMULATORS = "Adds emulators/systems"
 
         fun isHighRiskCapability(cap: String): Boolean =
-            cap == CAP_JVM_CODE || cap == CAP_COMMANDS || cap == CAP_HOOKS
+            cap == CAP_JVM_CODE || cap == CAP_COMMANDS || cap == CAP_HOOKS || cap == CAP_SECRETS
     }
 }
 
@@ -122,14 +127,15 @@ class PluginManager(
 
     private val reloadInFlight = AtomicBoolean(false)
     private val reloadQueued = AtomicBoolean(false)
+    private val pendingCallbacks = ConcurrentLinkedQueue<() -> Unit>()
 
     @Volatile private var activeJars: List<ActiveJarRuntime> = emptyList()
 
     /** Reloads plugins on [Dispatchers.IO] without blocking the UI thread. Coalesces concurrent calls. */
     fun reloadAsync(onDone: (() -> Unit)? = null) {
+        if (onDone != null) pendingCallbacks.add(onDone)
         if (!reloadInFlight.compareAndSet(false, true)) {
             reloadQueued.set(true)
-            onDone?.invoke()
             return
         }
         _reloading.value = true
@@ -143,7 +149,10 @@ class PluginManager(
             } finally {
                 reloadInFlight.set(false)
                 _reloading.value = false
-                onDone?.invoke()
+                while (true) {
+                    val cb = pendingCallbacks.poll() ?: break
+                    runCatching { cb() }
+                }
             }
         }
     }
@@ -165,6 +174,7 @@ class PluginManager(
             val manifestFile = File(dir, "plugin.json")
             if (!manifestFile.isFile) continue
 
+            val dirHasAnyJar = dir.listFiles()?.any { it.extension.equals("jar", ignoreCase = true) } == true
             val manifest = runCatching {
                 AppJson.decodeFromString(PluginManifest.serializer(), manifestFile.readText())
             }.getOrElse { err ->
@@ -174,6 +184,7 @@ class PluginManager(
                     enabled = false,
                     status = PluginStatus.ERROR,
                     error = err.message ?: "Failed to parse plugin.json",
+                    hasJar = dirHasAnyJar,
                 )
                 continue
             }
@@ -186,6 +197,7 @@ class PluginManager(
                     enabled = false,
                     status = PluginStatus.ERROR,
                     error = "Invalid plugin id '${manifest.id}' (use lowercase letters, digits, '.', '-', '_'; max 64 chars)",
+                    hasJar = manifest.jars.isNotEmpty() || dirHasAnyJar,
                 )
                 continue
             }
@@ -196,6 +208,7 @@ class PluginManager(
                     enabled = false,
                     status = PluginStatus.ERROR,
                     error = "Plugin id '${manifest.id}' must match folder name '${dir.name}'",
+                    hasJar = manifest.jars.isNotEmpty() || dirHasAnyJar,
                 )
                 continue
             }
@@ -206,6 +219,7 @@ class PluginManager(
                     enabled = false,
                     status = PluginStatus.ERROR,
                     error = "Duplicate plugin id '${manifest.id}'",
+                    hasJar = manifest.jars.isNotEmpty() || dirHasAnyJar,
                 )
                 continue
             }
@@ -216,6 +230,7 @@ class PluginManager(
                     enabled = false,
                     status = PluginStatus.ERROR,
                     error = "Requires plugin API v${manifest.apiVersion} (this build supports v1..v$PLUGIN_API_VERSION)",
+                    hasJar = manifest.jars.isNotEmpty() || dirHasAnyJar,
                 )
                 continue
             }
@@ -654,17 +669,19 @@ class PluginManager(
             ?.let { File(expandTemplate(it, game, durationSeconds, config, urlEncode = false)) }
             ?.takeIf { it.isDirectory }
             ?: File(game.path).parentFile?.takeIf { it.isDirectory }
-        runCatching {
-            val proc = ProcessBuilder(args).apply {
+        var proc: Process? = null
+        try {
+            val started = ProcessBuilder(args).apply {
                 wd?.let { directory(it) }
                 redirectErrorStream(true)
             }.start()
+            proc = started
             // Drain merged output in a daemon thread with a bounded tail buffer so pipes never deadlock.
             val tail = StringBuilder()
             val drainer = Thread({
                 runCatching {
                     val buf = CharArray(2048)
-                    proc.inputStream.bufferedReader().use { reader ->
+                    started.inputStream.bufferedReader().use { reader ->
                         while (true) {
                             val n = reader.read(buf)
                             if (n < 0) break
@@ -681,28 +698,37 @@ class PluginManager(
                 isDaemon = true
                 start()
             }
-            val finished = proc.waitFor(commandTimeoutSeconds, TimeUnit.SECONDS)
+            val finished = started.waitFor(commandTimeoutSeconds, TimeUnit.SECONDS)
             if (!finished) {
-                runCatching { proc.descendants().forEach { it.destroy() } }
-                proc.destroy()
-                if (!proc.waitFor(2, TimeUnit.SECONDS)) {
-                    runCatching { proc.descendants().forEach { it.destroyForcibly() } }
-                    proc.destroyForcibly()
-                }
+                destroyProcessTree(started)
                 drainer.join(500)
                 onToast("$pluginName ($label) timed out after ${commandTimeoutSeconds}s and was stopped")
             } else {
                 drainer.join(500)
-                if (proc.exitValue() == 0) {
+                if (started.exitValue() == 0) {
                     successToast?.takeIf { it.isNotBlank() }?.let(onToast)
                 } else {
                     val lastLine = synchronized(tail) { tail.toString() }.lineSequence().lastOrNull { it.isNotBlank() }
                     val detail = lastLine?.take(120)?.let { " — $it" }.orEmpty()
-                    onToast("$pluginName ($label) exited with code ${proc.exitValue()}$detail")
+                    onToast("$pluginName ($label) exited with code ${started.exitValue()}$detail")
                 }
             }
-        }.onFailure { err ->
+        } catch (ie: InterruptedException) {
+            proc?.let(::destroyProcessTree)
+            Thread.currentThread().interrupt()
+            throw CancellationException("Plugin command interrupted", ie)
+        } catch (err: Throwable) {
+            proc?.takeIf { it.isAlive }?.let(::destroyProcessTree)
             onToast("$pluginName ($label) failed: ${err.message}")
+        }
+    }
+
+    private fun destroyProcessTree(proc: Process) {
+        runCatching { proc.descendants().forEach { it.destroy() } }
+        proc.destroy()
+        if (!runCatching { proc.waitFor(2, TimeUnit.SECONDS) }.getOrDefault(false)) {
+            runCatching { proc.descendants().forEach { it.destroyForcibly() } }
+            proc.destroyForcibly()
         }
     }
 
@@ -839,21 +865,54 @@ class PluginManager(
             ),
         )
 
+        fun referencesSecretSetting(manifest: PluginManifest): Boolean {
+            val secretKeys = manifest.settings.filter { it.kind == PluginSettingKind.SECRET }.map { it.key }.toSet()
+            if (secretKeys.isEmpty()) return false
+            val templates = buildList {
+                manifest.actions.forEach { a ->
+                    a.url?.let(::add)
+                    a.workingDir?.let(::add)
+                    addAll(a.command)
+                }
+                (manifest.hooks.beforeLaunch + manifest.hooks.afterExit).forEach { h ->
+                    h.url?.let(::add)
+                    h.workingDir?.let(::add)
+                    addAll(h.command)
+                }
+            }
+            return templates.any { tpl ->
+                templateToken.findAll(tpl).any { m ->
+                    m.groupValues[1].startsWith("setting:") && m.groupValues[2] in secretKeys
+                }
+            }
+        }
+
         fun requiresApproval(manifest: PluginManifest, jarFiles: List<File>): Boolean =
             jarFiles.isNotEmpty() ||
                 manifest.actions.any { it.command.isNotEmpty() } ||
                 manifest.hooks.beforeLaunch.isNotEmpty() ||
                 manifest.hooks.afterExit.isNotEmpty() ||
-                manifest.emulators.isNotEmpty()
+                manifest.emulators.isNotEmpty() ||
+                referencesSecretSetting(manifest)
 
         fun computeContentHash(manifestFile: File, jarFiles: List<File>): String {
             val digest = MessageDigest.getInstance("SHA-256")
+            val baseDir = manifestFile.parentFile?.canonicalFile
             digest.update("manifest:".toByteArray(StandardCharsets.UTF_8))
             if (manifestFile.isFile) digest.update(manifestFile.readBytes())
-            jarFiles.sortedBy { it.name }.forEach { jar ->
-                digest.update("\njar:${jar.name}:".toByteArray(StandardCharsets.UTF_8))
-                digest.update(jar.readBytes())
-            }
+            jarFiles
+                .map { jar ->
+                    val canonical = runCatching { jar.canonicalFile }.getOrDefault(jar)
+                    val rel = if (baseDir != null) {
+                        runCatching { canonical.relativeTo(baseDir).invariantSeparatorsPath }.getOrDefault(canonical.name)
+                    } else canonical.name
+                    rel to canonical
+                }
+                .sortedBy { it.first }
+                .forEach { (rel, jar) ->
+                    digest.update("\njar:$rel:".toByteArray(StandardCharsets.UTF_8))
+                    digest.update(jar.readBytes())
+                }
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
 

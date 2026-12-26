@@ -19,6 +19,7 @@ import cc.xdan.frontend.model.Usage
 import cc.xdan.frontend.model.VideoFilter
 import cc.xdan.frontend.scraper.ScrapeProgress
 import cc.xdan.frontend.ui.theme.LocalApp
+import kotlinx.coroutines.launch
 
 /*
  * One description of every setting, rendered three ways: the Settings screen (Library view),
@@ -433,11 +434,20 @@ private fun items(
                 },
                 busy = pluginsReloading,
             ),
-            ActionSetting("pluginsSample", "Create sample plugin", "Adds HowLongToBeat, PCGamingWiki & Winter Frost accent", "Create", {
-                app.plugins.createSamplePlugin()
-                app.refreshRunnable()
-                app.toast("Created sample plugin in web-lookups/plugin.json")
-            }),
+            ActionSetting(
+                key = "pluginsSample",
+                title = "Create sample plugin",
+                subtitle = "Adds HowLongToBeat, PCGamingWiki & Winter Frost accent",
+                button = "Create",
+                run = {
+                    app.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        app.plugins.createSamplePlugin()
+                        app.refreshRunnable()
+                        app.toast("Created sample plugin in web-lookups/plugin.json")
+                    }
+                },
+                enabled = !pluginsReloading,
+            ),
             ActionSetting("pluginsFolder", "Open plugins folder", AppPaths.plugins.path, "Open", { Launchers.reveal(AppPaths.plugins) }),
         )
         SettingsSection.BIOS -> listOf(

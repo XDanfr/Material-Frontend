@@ -17,6 +17,7 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
@@ -93,7 +94,7 @@ open class JsonStore<T>(
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(AppJson.encodeToString(serializer, value))
             setOwnerOnlyPermissions(tmp)
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            moveReplacing(tmp, file)
             setOwnerOnlyPermissions(file)
         }.onFailure { System.err.println("Failed to write $file: ${it.message}") }
     }
@@ -128,8 +129,16 @@ object WindowBoundsStore {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(AppJson.encodeToString(WindowBounds.serializer(), bounds))
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            moveReplacing(tmp, file)
         }.onFailure { System.err.println("Failed to write $file: ${it.message}") }
+    }
+}
+
+private fun moveReplacing(src: File, dst: File) {
+    try {
+        Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
 }
 
