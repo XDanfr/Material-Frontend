@@ -18,7 +18,9 @@ import cc.xdan.frontend.model.UiMode
 import cc.xdan.frontend.model.Usage
 import cc.xdan.frontend.model.VideoFilter
 import cc.xdan.frontend.scraper.ScrapeProgress
+import cc.xdan.frontend.model.SeasonalSchedule
 import cc.xdan.frontend.ui.theme.LocalApp
+import cc.xdan.frontend.ui.theme.curatedPalettes
 import kotlinx.coroutines.launch
 
 /*
@@ -103,11 +105,8 @@ data class PanelSetting(
 
 data class SettingsGroup(val section: SettingsSection, val items: List<SettingItem>)
 
-/** Accent seeds with names (names are what controller modes show). */
-val accentSeeds: List<Pair<String, Long>> = listOf(
-    "Purple" to 0xFF6750A4, "Teal" to 0xFF006A6A, "Violet" to 0xFF8A4FFF, "Red" to 0xFFB3261E,
-    "Green" to 0xFF386A20, "Amber" to 0xFFE8A33D, "Blue" to 0xFF0061A4, "Pink" to 0xFFC2185B,
-)
+/** Curated M3E accent palettes (hex values preserved for backward compatibility). */
+val accentSeeds: List<Pair<String, Long>> = curatedPalettes.map { it.name to it.seedArgb }
 
 /** Sections shown for this usage (emulation-only sections hidden for PC-games-only users). */
 fun visibleSections(s: Settings): List<SettingsSection> = SettingsSection.entries.filter {
@@ -178,9 +177,19 @@ private fun items(
                 keywords = listOf("seed", "palette", "color"),
             ),
             ToggleSetting(
-                "artworkColour", "Colour from artwork", "Tint the interface from the focused game's box art",
+                "vibrantPalette", "Vibrant Expressive palette", "Richer tonal contrast across surfaces, badges, and highlights",
+                s.vibrantPalette, { v -> set { it.copy(vibrantPalette = v) } },
+                keywords = listOf("expressive", "palette", "contrast", "vibrant"),
+            ),
+            ToggleSetting(
+                "artworkColour", "Colour from artwork", "Dynamically tint the interface from the focused game's box art",
                 s.colorFromArtwork, { v -> set { it.copy(colorFromArtwork = v) } },
                 keywords = listOf("dynamic", "monet", "material you", "color"),
+            ),
+            ToggleSetting(
+                "ambientBackdrop", "Ambient artwork backdrop", "Crossfading blurred hero glow behind the Library view",
+                s.ambientBackdrop, { v -> set { it.copy(ambientBackdrop = v) } },
+                keywords = listOf("backdrop", "blur", "ambient", "glow"),
             ),
             HeaderSetting("hdrArtwork", "Artwork"),
             ChoiceSetting(
@@ -212,8 +221,8 @@ private fun items(
                 keywords = listOf("animation", "accessibility", "spring"),
             ),
             ToggleSetting(
-                "seasonalTouches", "Seasonal Touches", "Material snow and frosted button accents",
-                s.seasonalTouches, { v -> set { it.copy(seasonalTouches = v) } },
+                "seasonalTouches", "Seasonal Touches", "Material snow and frosted button accents · auto-on in December, auto-off Jan 1",
+                s.seasonalTouches, { v -> set { it.copy(seasonalTouches = v, seasonalTouchesPeriod = SeasonalSchedule.seasonPeriod()) } },
                 keywords = listOf("snow", "winter", "holiday"),
             ),
         )
@@ -455,7 +464,7 @@ private fun items(
                 keywords = listOf("firmware", "dumps")) { BiosPanel() },
         )
         SettingsSection.ABOUT -> listOf(
-            InfoSetting("version", "Material Frontend", "Version 0.1 (work in progress) · by XDan"),
+            InfoSetting("version", "Material Frontend", "Version 0.2 (work in progress) · by XDan"),
             ActionSetting("site", "xdan.cc", null, "Open", { Launchers.openUri("https://xdan.cc") }),
             ActionSetting("setupAgain", "Run setup again", "Everything else stays as it is", "Start", { app.runSetupAgain() }),
             HeaderSetting("hdrDanger", "Danger zone", "Actions below reset settings or remove library data", danger = true),

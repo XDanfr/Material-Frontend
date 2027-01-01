@@ -103,7 +103,7 @@ class PluginJarFixtureTest {
                             Game g = new Game(
                                 "fx-1", "Fixture Game", "snes", GameKind.ROM, "/fx/game.sfc",
                                 0L, null, 0L, null, 0L, 0, false, false, null, null,
-                                new GameMeta(), new GameAssets(), false, false, null, null, null, null, null, true, Set.of()
+                                new GameMeta(), new GameAssets(), false, false, null, null, null, null, null, true, Set.of(), List.of(), null
                             );
                             return List.of(g);
                         }

@@ -72,7 +72,7 @@ compose.desktop {
                 else -> targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage)
             }
             packageName = "Material Frontend"
-            packageVersion = "1.0.0" // jpackage needs major >= 1; the app itself reports 0.1 (WIP)
+            packageVersion = "1.1.0" // jpackage needs major >= 1; the app itself reports 0.2 (WIP)
             description = "Material 3 Expressive emulation frontend"
             vendor = "XDan"
             copyright = "© 2026 XDan"
@@ -111,5 +111,17 @@ tasks.matching { it.name == "createDistributable" }.configureEach {
     }
 }
 
-// Tests construct several AppControllers against one scratch data folder: no start-up scans of the real machine.
-tasks.withType<Test>().configureEach { systemProperty("mf.noStartupScan", "true"); systemProperty("mf.noControllers", "true") }
+// Tests construct several AppControllers against one scratch data folder: no start-up scans of the real machine,
+// and isolate MF_DATA_DIR to a clean build/test-data directory unless the caller already provided one.
+tasks.withType<Test>().configureEach {
+    systemProperty("mf.noStartupScan", "true")
+    systemProperty("mf.noControllers", "true")
+    if (System.getenv("MF_DATA_DIR").isNullOrBlank()) {
+        val testDataDir = layout.buildDirectory.dir("test-data").get().asFile
+        environment("MF_DATA_DIR", testDataDir.absolutePath)
+        doFirst {
+            testDataDir.deleteRecursively()
+            testDataDir.mkdirs()
+        }
+    }
+}

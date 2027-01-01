@@ -1,6 +1,36 @@
 package cc.xdan.frontend.model
 
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
+import java.time.Month
+
+/**
+ * Automatic seasonal schedule for Seasonal Touches (Material snow & frosted button accents).
+ * - December (Dec 1 – Dec 31): default ON, period `"YYYY-dec"`
+ * - Jan 1 – Nov 30: default OFF, period `"YYYY-off"`
+ * Manual toggles in Settings persist for the current period only, so Jan 1 always auto-disables
+ * and Dec 1 always auto-re-enables.
+ */
+object SeasonalSchedule {
+    fun isSeasonalTouchesSeason(today: LocalDate = LocalDate.now()): Boolean =
+        today.month == Month.DECEMBER
+
+    fun seasonPeriod(today: LocalDate = LocalDate.now()): String =
+        if (isSeasonalTouchesSeason(today)) "${today.year}-dec" else "${today.year}-off"
+
+    fun resolveSeasonalTouches(
+        storedEnabled: Boolean?,
+        storedPeriod: String?,
+        today: LocalDate = LocalDate.now(),
+    ): Boolean {
+        val currentPeriod = seasonPeriod(today)
+        return if (storedPeriod == currentPeriod && storedEnabled != null) {
+            storedEnabled
+        } else {
+            isSeasonalTouchesSeason(today)
+        }
+    }
+}
 
 @Serializable
 enum class GameKind {
@@ -71,6 +101,10 @@ data class Game(
     val installed: Boolean = true,
     /** Operating systems the game supports (Steam: windows/macos/linux), for installing. */
     val os: Set<String> = emptySet(),
+    /** User-defined custom tags (e.g. "Co-op", "Backlog", "Completed"). */
+    val tags: List<String> = emptyList(),
+    /** Optional personal notes about the game (mods, controller profile, tips). */
+    val notes: String? = null,
 ) {
     val sortKey: String get() = title.lowercase().removePrefix("the ").trim()
 
@@ -146,7 +180,18 @@ data class ScraperSettings(
 )
 
 @Serializable
+data class CustomCollection(
+    val id: String,
+    val name: String,
+    val colorArgb: Long,
+    val iconName: String = "folder",
+    val gameIds: Set<String> = emptySet(),
+)
+
+@Serializable
 data class Settings(
+    /** Persisted schema version for safe forward migrations (0/1 = legacy files before versioning). */
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val onboardingComplete: Boolean = false,
     /** Setup step to resume at (step id), so progress survives restarts and layout changes. */
     val onboardingStep: String? = null,
@@ -161,9 +206,13 @@ data class Settings(
     /** Logo position on wide art for every game without its own; null = each game's Steam default. */
     val logoPin: LogoPin? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    /** Brand purple (M3 baseline primary). */
+    /** Brand purple / Arcade Violet (M3 baseline primary). */
     val seedColor: Long = 0xFF6750A4,
     val colorFromArtwork: Boolean = true,
+    /** Soft blurred artwork & accent glow behind the Library canvas when a game is selected. */
+    val ambientBackdrop: Boolean = true,
+    /** Use M3 Expressive vibrant tonal stepping (vs calmer TonalSpot). */
+    val vibrantPalette: Boolean = true,
     val romFolders: List<RomFolder> = emptyList(),
     val biosDir: String? = null,
     val importSteam: Boolean = true,
@@ -207,8 +256,10 @@ data class Settings(
     val launchAnimation: Boolean = true,
     /** Play animated artwork (WebP / APNG / GIF); off, or with reduced motion, shows the first frame. */
     val animatedArtwork: Boolean = true,
-    /** Material 3 Expressive seasonal snowfall and gradual button snow buildup. */
-    val seasonalTouches: Boolean = true,
+    /** Material 3 Expressive seasonal snowfall and gradual button snow buildup (auto-on Dec 1, auto-off Jan 1). */
+    val seasonalTouches: Boolean = SeasonalSchedule.isSeasonalTouchesSeason(),
+    /** Season period ("YYYY-dec" or "YYYY-off") when [seasonalTouches] was last explicitly toggled. */
+    val seasonalTouchesPeriod: String? = null,
     val rescanOnStartup: Boolean = true,
     // Theme-specific
     val bigScreenClock: Boolean = true,
@@ -231,6 +282,7 @@ data class Settings(
     val approvedPlugins: Map<String, String> = emptyMap(),
     /** Per-plugin key/value configuration stored for manifest & JAR plugins (plaintext on disk). */
     val pluginConfigs: Map<String, Map<String, String>> = emptyMap(),
+    val collections: List<CustomCollection> = emptyList(),
 )
 
 
@@ -257,3 +309,5 @@ enum class LogoPin(val label: String, val steam: String?, val row: Int, val col:
 }
 
 enum class XmbBackground(val label: String) { WAVES("Waves"), SHAPES("Shapes"), SQUIGGLES("Squiggles"), MIX("Mix"), OFF("Off") }
+
+const val CURRENT_SCHEMA_VERSION = 2

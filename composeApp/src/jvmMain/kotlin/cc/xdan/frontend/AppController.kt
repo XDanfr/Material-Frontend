@@ -400,6 +400,91 @@ class AppController {
         // New name → look it up again (only SteamGridDB/IGDB search by title).
         if (before.title != title) library.value.firstOrNull { it.id == id }?.let { scraper.refetch(it) }
     }
+
+    fun setTags(id: String, tags: List<String>) {
+        val cleaned = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+        library.updateGame(id) { it.copy(tags = cleaned) }
+    }
+
+    fun addTag(id: String, tag: String) {
+        val clean = tag.trim()
+        if (clean.isEmpty()) return
+        library.updateGame(id) { g ->
+            if (g.tags.any { it.equals(clean, ignoreCase = true) }) g else g.copy(tags = g.tags + clean)
+        }
+    }
+
+    fun removeTag(id: String, tag: String) {
+        library.updateGame(id) { g -> g.copy(tags = g.tags.filterNot { it.equals(tag, ignoreCase = true) }) }
+    }
+
+    fun setNotes(id: String, notes: String?) {
+        library.updateGame(id) { it.copy(notes = notes?.trim()?.takeIf { n -> n.isNotEmpty() }) }
+    }
+
+    // ---------- Custom Collections ----------
+
+    fun createCollection(
+        name: String,
+        colorArgb: Long = 0xFF6750A4L,
+        iconName: String = "folder",
+    ): cc.xdan.frontend.model.CustomCollection? {
+        val clean = name.trim()
+        if (clean.isEmpty()) return null
+        val col = cc.xdan.frontend.model.CustomCollection(
+            id = "col-" + Ids.of("col:${clean.lowercase()}:${System.nanoTime()}:${java.util.UUID.randomUUID()}"),
+            name = clean,
+            colorArgb = colorArgb,
+            iconName = iconName.ifBlank { "folder" },
+        )
+        updateSettings { it.copy(collections = it.collections + col) }
+        return col
+    }
+
+    fun renameCollection(id: String, name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        updateSettings { s ->
+            s.copy(collections = s.collections.map { if (it.id == id) it.copy(name = clean) else it })
+        }
+    }
+
+    fun deleteCollection(id: String) {
+        updateSettings { s ->
+            s.copy(collections = s.collections.filterNot { it.id == id })
+        }
+    }
+
+    fun toggleGameInCollection(collectionId: String, gameId: String) {
+        updateSettings { s ->
+            s.copy(
+                collections = s.collections.map { col ->
+                    if (col.id != collectionId) col
+                    else {
+                        val nextIds = if (gameId in col.gameIds) col.gameIds - gameId else col.gameIds + gameId
+                        col.copy(gameIds = nextIds)
+                    }
+                }
+            )
+        }
+    }
+
+    fun updateMetadata(id: String, title: String, meta: GameMeta, tags: List<String>, notes: String?) {
+        val cleanTitle = title.trim()
+        val cleanedTags = tags.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+        val cleanNotes = notes?.trim()?.takeIf { it.isNotEmpty() }
+        library.updateGame(id) { g ->
+            val newTitle = cleanTitle.ifEmpty { g.title }
+            g.copy(
+                title = newTitle,
+                titleLocked = g.titleLocked || newTitle != g.title,
+                meta = meta,
+                tags = cleanedTags,
+                notes = cleanNotes,
+            )
+        }
+    }
+
     fun setLauncher(id: String, key: String?) = library.updateGame(id) { it.copy(launcherOverride = key) }
 
     fun addPort(exe: File, title: String, platformId: String, args: String?): Game {
@@ -412,7 +497,15 @@ class AppController {
         return g
     }
 
-    fun removeGames(ids: Set<String>) { updateSettings { it.copy(removedGames = it.removedGames + ids) }; library.remove(ids) }
+    fun removeGames(ids: Set<String>) {
+        updateSettings { s ->
+            s.copy(
+                removedGames = s.removedGames + ids,
+                collections = s.collections.map { col -> col.copy(gameIds = col.gameIds - ids) },
+            )
+        }
+        library.remove(ids)
+    }
 
     /**
      * Systems the user plays: those in the library plus those found in their game folders

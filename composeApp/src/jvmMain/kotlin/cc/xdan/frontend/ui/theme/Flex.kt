@@ -111,21 +111,26 @@ object FlexRecipes {
 
 /**
  * M3 type scale set in Google Sans Flex. Baseline styles: roundness grows with size (displays are
- * friendlier, body text stays crisp). Emphasized styles: heavier and fully round.
+ * friendlier, body text stays crisp). Emphasized styles: heavier, tightly tracked, and fully round.
+ * Display styles use tabular figures (`tnum`) so counters, years, and playtime align cleanly.
  */
 fun flexTypography(): Typography {
     val d = Typography()
-    fun s(t: TextStyle, rond: Float, wdth: Float = 100f) = t.flex(Axes(wght = (t.fontWeight?.weight ?: 400).toFloat(), wdth = wdth, rond = rond))
-    fun e(t: TextStyle, base: TextStyle) = t.flex(Axes(wght = maxOf((t.fontWeight?.weight ?: 500), (base.fontWeight?.weight ?: 400) + 200).toFloat(), wdth = 102f, rond = 100f))
+    fun s(t: TextStyle, rond: Float, wdth: Float = 100f, tabular: Boolean = false) =
+        t.flex(Axes(wght = (t.fontWeight?.weight ?: 400).toFloat(), wdth = wdth, rond = rond))
+            .let { if (tabular) it.copy(fontFeatureSettings = "tnum") else it }
+    fun e(t: TextStyle, base: TextStyle, tabular: Boolean = false) =
+        t.flex(Axes(wght = maxOf((t.fontWeight?.weight ?: 500), (base.fontWeight?.weight ?: 400) + 220).toFloat(), wdth = 102f, rond = 100f))
+            .let { if (tabular) it.copy(fontFeatureSettings = "tnum") else it }
     return Typography(
-        displayLarge = s(d.displayLarge, 50f), displayMedium = s(d.displayMedium, 50f), displaySmall = s(d.displaySmall, 45f),
+        displayLarge = s(d.displayLarge, 50f, tabular = true), displayMedium = s(d.displayMedium, 50f, tabular = true), displaySmall = s(d.displaySmall, 45f, tabular = true),
         headlineLarge = s(d.headlineLarge, 40f), headlineMedium = s(d.headlineMedium, 35f), headlineSmall = s(d.headlineSmall, 30f),
         titleLarge = s(d.titleLarge, 25f), titleMedium = s(d.titleMedium, 20f), titleSmall = s(d.titleSmall, 20f),
         bodyLarge = s(d.bodyLarge, 0f), bodyMedium = s(d.bodyMedium, 0f), bodySmall = s(d.bodySmall, 0f),
         labelLarge = s(d.labelLarge, 30f), labelMedium = s(d.labelMedium, 30f), labelSmall = s(d.labelSmall, 30f),
-        displayLargeEmphasized = e(d.displayLargeEmphasized, d.displayLarge),
-        displayMediumEmphasized = e(d.displayMediumEmphasized, d.displayMedium),
-        displaySmallEmphasized = e(d.displaySmallEmphasized, d.displaySmall),
+        displayLargeEmphasized = e(d.displayLargeEmphasized, d.displayLarge, tabular = true),
+        displayMediumEmphasized = e(d.displayMediumEmphasized, d.displayMedium, tabular = true),
+        displaySmallEmphasized = e(d.displaySmallEmphasized, d.displaySmall, tabular = true),
         headlineLargeEmphasized = e(d.headlineLargeEmphasized, d.headlineLarge),
         headlineMediumEmphasized = e(d.headlineMediumEmphasized, d.headlineMedium),
         headlineSmallEmphasized = e(d.headlineSmallEmphasized, d.headlineSmall),
@@ -139,4 +144,52 @@ fun flexTypography(): Typography {
         labelMediumEmphasized = e(d.labelMediumEmphasized, d.labelMedium),
         labelSmallEmphasized = e(d.labelSmallEmphasized, d.labelSmall),
     )
+}
+
+/**
+ * Editorial tabular & eyebrow styles for hero stats, playtime counters, release years,
+ * and section labels.
+ */
+object FrontendEmphasizedType {
+    val heroStat: TextStyle by lazy {
+        TextStyle(
+            fontFamily = Flex.family(Axes(wght = 760f, wdth = 100f, rond = 80f, opsz = 36f), 36f),
+            fontWeight = FontWeight(760),
+            fontSize = androidx.compose.ui.unit.TextUnit(34f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(38f, androidx.compose.ui.unit.TextUnitType.Sp),
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-0.8f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontFeatureSettings = "tnum",
+        )
+    }
+
+    val tabularStat: TextStyle by lazy {
+        TextStyle(
+            fontFamily = Flex.family(Axes(wght = 680f, wdth = 96f, rond = 60f, opsz = 20f), 20f),
+            fontWeight = FontWeight(680),
+            fontSize = androidx.compose.ui.unit.TextUnit(20f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(24f, androidx.compose.ui.unit.TextUnitType.Sp),
+            letterSpacing = androidx.compose.ui.unit.TextUnit(-0.3f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontFeatureSettings = "tnum",
+        )
+    }
+
+    val tabularLabel: TextStyle by lazy {
+        TextStyle(
+            fontFamily = Flex.family(Axes(wght = 600f, wdth = 96f, rond = 40f, opsz = 13f), 13f),
+            fontWeight = FontWeight(600),
+            fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(18f, androidx.compose.ui.unit.TextUnitType.Sp),
+            fontFeatureSettings = "tnum",
+        )
+    }
+
+    val eyebrow: TextStyle by lazy {
+        TextStyle(
+            fontFamily = Flex.family(Axes(wght = 740f, wdth = 104f, rond = 70f, opsz = 11f), 11f),
+            fontWeight = FontWeight(740),
+            fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+            letterSpacing = androidx.compose.ui.unit.TextUnit(0.8f, androidx.compose.ui.unit.TextUnitType.Sp),
+        )
+    }
 }
