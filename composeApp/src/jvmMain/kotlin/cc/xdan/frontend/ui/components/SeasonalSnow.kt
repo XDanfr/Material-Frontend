@@ -581,21 +581,22 @@ fun ProvideSeasonalSnow(
     reducedMotion: Boolean,
     content: @Composable () -> Unit,
 ) {
+    if (!enabled) {
+        CompositionLocalProvider(LocalSeasonalSnowState provides SeasonalSnowState.Disabled, content = content)
+        return
+    }
     val inspection = LocalInspectionMode.current
     val effectiveReduced = reducedMotion || inspection
     val palette = MaterialTheme.colorScheme.toSnowPalette()
-    val state = remember(enabled, effectiveReduced) {
-        if (!enabled) SeasonalSnowState.Disabled
-        else SeasonalSnowState(
+    val state = remember(effectiveReduced) {
+        SeasonalSnowState(
             enabled = true,
             reducedMotion = effectiveReduced,
             initialPalette = palette,
         )
     }
     SideEffect {
-        if (state.enabled) {
-            state.palette = palette
-        }
+        state.palette = palette
     }
     CompositionLocalProvider(LocalSeasonalSnowState provides state, content = content)
 }

@@ -21,58 +21,65 @@ import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 import java.io.File
-import java.util.Collections
 
 /** Decodes local artwork off the UI thread, downscaled, with bounded LRU caches for bitmaps & seeds. */
 object ImageCache {
-    private val cache: MutableMap<String, ImageBitmap> = Collections.synchronizedMap(
-        object : LinkedHashMap<String, ImageBitmap>(256, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > 400
-        }
-    )
+    private const val MAX_BITMAP_ENTRIES = 320
+    private const val MAX_SEED_ENTRIES = 512
 
-    private val seeds: MutableMap<String, Color?> = Collections.synchronizedMap(
-        object : LinkedHashMap<String, Color?>(128, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Color?>?) = size > 512
-        }
-    )
+    private class SeedEntry(val color: Color?)
+
+    private val cache = object : LinkedHashMap<String, ImageBitmap>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>?) = size > MAX_BITMAP_ENTRIES
+    }
+
+    private val seeds = object : LinkedHashMap<String, SeedEntry>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SeedEntry>?) = size > MAX_SEED_ENTRIES
+    }
 
     suspend fun load(path: String, maxDim: Int): ImageBitmap? {
         val key = "$path@$maxDim"
-        cache[key]?.let { return it }
+        synchronized(cache) { cache[key] }?.let { return it }
         return withContext(Dispatchers.IO) {
             runCatching {
                 val f = File(path)
                 if (!f.isFile) return@runCatching null
-                val img = Image.makeFromEncoded(f.readBytes())
-                val scale = minOf(1f, maxDim.toFloat() / maxOf(img.width, img.height))
-                val out = if (scale >= 1f) img else {
-                    val w = (img.width * scale).toInt().coerceAtLeast(1)
-                    val h = (img.height * scale).toInt().coerceAtLeast(1)
-                    val surface = Surface.makeRasterN32Premul(w, h)
-                    surface.canvas.drawImageRect(
-                        img,
-                        Rect.makeWH(img.width.toFloat(), img.height.toFloat()),
-                        Rect.makeWH(w.toFloat(), h.toFloat()),
-                        FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
-                        Paint(),
-                        true,
-                    )
-                    surface.makeImageSnapshot()
+                Image.makeFromEncoded(f.readBytes()).use { img ->
+                    val scale = minOf(1f, maxDim.toFloat() / maxOf(img.width, img.height))
+                    val bmp = if (scale >= 1f) {
+                        img.toComposeImageBitmap()
+                    } else {
+                        val w = (img.width * scale).toInt().coerceAtLeast(1)
+                        val h = (img.height * scale).toInt().coerceAtLeast(1)
+                        Surface.makeRasterN32Premul(w, h).use { surface ->
+                            Paint().use { paint ->
+                                surface.canvas.drawImageRect(
+                                    img,
+                                    Rect.makeWH(img.width.toFloat(), img.height.toFloat()),
+                                    Rect.makeWH(w.toFloat(), h.toFloat()),
+                                    FilterMipmap(FilterMode.LINEAR, MipmapMode.LINEAR),
+                                    paint,
+                                    true,
+                                )
+                            }
+                            surface.makeImageSnapshot().use { snap -> snap.toComposeImageBitmap() }
+                        }
+                    }
+                    synchronized(cache) { cache[key] = bmp }
+                    bmp
                 }
-                out.toComposeImageBitmap().also { cache[key] = it }
             }.getOrNull()
         }
     }
 
     /** Extract and cache a lively dominant theme colour from artwork off the UI thread. */
     suspend fun seed(path: String): Color? {
-        if (seeds.containsKey(path)) return seeds[path]
+        synchronized(seeds) { seeds[path] }?.let { return it.color }
         val bmp = load(path, 128) ?: return null
         val extracted = withContext(Dispatchers.Default) {
             runCatching { bmp.themeColorOrNull()?.let(::enlivenArtworkSeed) }.getOrNull()
         }
-        seeds[path] = extracted
+        synchronized(seeds) { seeds[path] = SeedEntry(extracted) }
         return extracted
     }
 }

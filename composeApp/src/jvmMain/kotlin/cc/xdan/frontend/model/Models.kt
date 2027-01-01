@@ -1,5 +1,6 @@
 package cc.xdan.frontend.model
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 import java.time.LocalDate
 import java.time.Month
@@ -39,6 +40,7 @@ enum class GameKind {
     LAUNCHER,
 }
 
+@Immutable
 @Serializable
 data class GameMeta(
     val description: String? = null,
@@ -53,6 +55,7 @@ data class GameMeta(
 )
 
 /** Local file paths of downloaded/cached artwork. */
+@Immutable
 @Serializable
 data class GameAssets(
     val cover: String? = null,
@@ -62,6 +65,7 @@ data class GameAssets(
     val icon: String? = null,
 )
 
+@Immutable
 @Serializable
 data class Game(
     val id: String,
@@ -142,10 +146,12 @@ enum class LibraryView { GRID, LIST }
 @Serializable
 enum class VideoFilter(val label: String) { SHARP("Sharp pixels"), SMOOTH("Smooth"), SCANLINES("CRT scanlines"), LCD("LCD grid") }
 
+@Immutable
 @Serializable
 data class RomFolder(val path: String, val platformOverride: String? = null)
 
 /** A configured standalone emulator (detected or user-added). */
+@Immutable
 @Serializable
 data class EmulatorConfig(
     val id: String,
@@ -160,9 +166,11 @@ data class EmulatorConfig(
 )
 
 /** A system the user described for an emulator we don't know (scanned by its file extensions). */
+@Immutable
 @Serializable
 data class CustomSystem(val id: String, val name: String, val extensions: List<String>)
 
+@Immutable
 @Serializable
 data class ScraperSettings(
     val steamGridDbKey: String = "",
@@ -179,6 +187,7 @@ data class ScraperSettings(
     val autoScrapeNew: Boolean = true,
 )
 
+@Immutable
 @Serializable
 data class CustomCollection(
     val id: String,
@@ -188,6 +197,7 @@ data class CustomCollection(
     val gameIds: Set<String> = emptySet(),
 )
 
+@Immutable
 @Serializable
 data class Settings(
     /** Persisted schema version for safe forward migrations (0/1 = legacy files before versioning). */
