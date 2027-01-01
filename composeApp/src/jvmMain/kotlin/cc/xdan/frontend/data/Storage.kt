@@ -1,7 +1,9 @@
 package cc.xdan.frontend.data
 
+import cc.xdan.frontend.model.CURRENT_SCHEMA_VERSION
 import cc.xdan.frontend.model.Game
 import cc.xdan.frontend.model.Settings
+import java.nio.file.AtomicMoveNotSupportedException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -62,6 +64,35 @@ val AppJson = Json {
     coerceInputValues = true
 }
 
+/** Versioned settings migration: upgrades legacy JSON payloads without losing user data. */
+object SettingsMigration {
+    private const val LEGACY_PRE_BRAND_SEED = 0xFF5B5BD6L
+    private const val BRAND_VIOLET_SEED = 0xFF6750A4L
+
+    fun migrate(raw: Settings): Settings {
+        var s = raw
+        if (s.seedColor == LEGACY_PRE_BRAND_SEED) {
+            s = s.copy(seedColor = BRAND_VIOLET_SEED)
+        }
+        if (s.schemaVersion < CURRENT_SCHEMA_VERSION) {
+            s = s.copy(schemaVersion = CURRENT_SCHEMA_VERSION)
+        }
+        return s
+    }
+
+    /** Decode settings JSON safely (including legacy v0/v1 JSON without schemaVersion) and migrate. */
+    fun decodeAndMigrate(json: String): Settings =
+        migrate(AppJson.decodeFromString(Settings.serializer(), json))
+
+    /** Decode library JSON safely, preserving all fields and cleaning any duplicate/blank tags. */
+    fun decodeLibrary(json: String): List<Game> =
+        AppJson.decodeFromString(ListSerializer(Game.serializer()), json).map { g ->
+            val cleanedTags = g.tags.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+            val cleanedNotes = g.notes?.takeIf { it.isNotBlank() }
+            if (cleanedTags == g.tags && cleanedNotes == g.notes) g else g.copy(tags = cleanedTags, notes = cleanedNotes)
+        }
+}
+
 /** A JSON-file-backed StateFlow that writes atomically, debounced. */
 @OptIn(FlowPreview::class)
 open class JsonStore<T>(
@@ -69,8 +100,9 @@ open class JsonStore<T>(
     private val serializer: KSerializer<T>,
     default: () -> T,
     scope: CoroutineScope,
+    private val migrateOnLoad: (T) -> T = { it },
 ) {
-    private val _state = MutableStateFlow(load() ?: default())
+    private val _state = MutableStateFlow(load()?.let(migrateOnLoad) ?: default())
     val state: StateFlow<T> = _state.asStateFlow()
     val value: T get() = _state.value
 
@@ -87,15 +119,20 @@ open class JsonStore<T>(
     @Synchronized
     fun save(value: T = _state.value) {
         runCatching {
+            file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(AppJson.encodeToString(serializer, value))
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            try {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
         }.onFailure { System.err.println("Failed to write $file: ${it.message}") }
     }
 }
 
 class SettingsStore(scope: CoroutineScope) :
-    JsonStore<Settings>(AppPaths.settingsFile, Settings.serializer(), { Settings() }, scope)
+    JsonStore<Settings>(AppPaths.settingsFile, Settings.serializer(), { Settings() }, scope, SettingsMigration::migrate)
 
 class LibraryStore(scope: CoroutineScope) :
     JsonStore<List<Game>>(AppPaths.libraryFile, ListSerializer(Game.serializer()), { emptyList() }, scope) {

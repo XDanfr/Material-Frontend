@@ -121,7 +121,7 @@ fun CoverArt(game: Game, modifier: Modifier = Modifier, maxDim: Int = 400, prefe
         if (unavailable && bmp != null && maxWidth >= 90.dp) {
             androidx.compose.material3.Surface(Modifier.align(Alignment.TopEnd).padding(8.dp).zIndex(1f), shape = androidx.compose.foundation.shape.CircleShape,
                 color = MaterialTheme.colorScheme.inverseSurface) {
-                Text(reason ?: "", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall,
+                Text(reason, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.inverseOnSurface, maxLines = 1)
             }
         }
@@ -133,7 +133,7 @@ fun CoverArt(game: Game, modifier: Modifier = Modifier, maxDim: Int = 400, prefe
                 Modifier.align(Alignment.Center), style = MaterialTheme.typography.titleMediumEmphasized, color = MaterialTheme.colorScheme.primary)
         } else {
             Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Text(if (unavailable) (reason ?: "").uppercase() + " · " + Platforms.get(game.platformId).shortName.uppercase() else Platforms.get(game.platformId).shortName.uppercase(),
+                Text(if (unavailable) reason.uppercase() + " · " + Platforms.get(game.platformId).shortName.uppercase() else Platforms.get(game.platformId).shortName.uppercase(),
                     style = MaterialTheme.typography.labelMediumEmphasized, color = if (unavailable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                 Text(game.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 4, overflow = TextOverflow.Ellipsis)

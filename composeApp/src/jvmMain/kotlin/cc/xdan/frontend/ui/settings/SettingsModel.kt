@@ -14,6 +14,7 @@ import cc.xdan.frontend.model.UiMode
 import cc.xdan.frontend.model.Usage
 import cc.xdan.frontend.model.VideoFilter
 import cc.xdan.frontend.ui.theme.LocalApp
+import cc.xdan.frontend.ui.theme.curatedPalettes
 
 /*
  * One description of every setting, rendered three ways: the Settings screen (Library view),
@@ -50,11 +51,8 @@ data class PanelSetting(override val key: String, override val title: String, ov
 
 data class SettingsGroup(val section: SettingsSection, val items: List<SettingItem>)
 
-/** Accent seeds with names (names are what controller modes show). */
-val accentSeeds: List<Pair<String, Long>> = listOf(
-    "Purple" to 0xFF6750A4, "Teal" to 0xFF006A6A, "Violet" to 0xFF8A4FFF, "Red" to 0xFFB3261E,
-    "Green" to 0xFF386A20, "Amber" to 0xFFE8A33D, "Blue" to 0xFF0061A4, "Pink" to 0xFFC2185B,
-)
+/** Curated M3E accent palettes (hex values preserved for backward compatibility). */
+val accentSeeds: List<Pair<String, Long>> = curatedPalettes.map { it.name to it.seedArgb }
 
 /** Sections shown for this usage (emulation-only sections hidden for PC-games-only users). */
 fun visibleSections(s: Settings): List<SettingsSection> = SettingsSection.entries.filter {
@@ -87,11 +85,13 @@ private fun items(app: AppController, s: Settings, section: SettingsSection, mod
             },
             ChoiceSetting("theme", "Light or dark", null, listOf("Automatic", "Light", "Dark", "Black"),
                 ThemeMode.entries.indexOf(s.themeMode), { i -> set { it.copy(themeMode = ThemeMode.entries[i]) } }),
-            ChoiceSetting("accent", "Accent colour", "Used when colour from artwork is off or there's no artwork",
+            ChoiceSetting("accent", "Accent palette", "Used when colour from artwork is off or there's no artwork",
                 accentSeeds.map { it.first }, accentSeeds.indexOfFirst { it.second == s.seedColor }.coerceAtLeast(0),
                 { i -> set { it.copy(seedColor = accentSeeds[i].second) } }, ChoiceStyle.ACCENT, accentSeeds.map { it.second }),
-            ToggleSetting("artworkColour", "Colour from artwork", "Tint the interface from the focused game's box art", s.colorFromArtwork) { v -> set { it.copy(colorFromArtwork = v) } },
-            ToggleSetting("reduceMotion", "Reduce motion", "Use the standard (non-bouncy) motion scheme", s.reduceMotion) { v -> set { it.copy(reduceMotion = v) } },
+            ToggleSetting("vibrantPalette", "Vibrant Expressive palette", "Richer tonal contrast across surfaces, badges, and highlights", s.vibrantPalette) { v -> set { it.copy(vibrantPalette = v) } },
+            ToggleSetting("artworkColour", "Colour from artwork", "Dynamically tint the interface from the focused game's cover art", s.colorFromArtwork) { v -> set { it.copy(colorFromArtwork = v) } },
+            ToggleSetting("ambientBackdrop", "Ambient artwork backdrop", "Crossfading blurred hero glow behind the Library view", s.ambientBackdrop) { v -> set { it.copy(ambientBackdrop = v) } },
+            ToggleSetting("reduceMotion", "Calm motion", "Use calmer standard springs instead of bouncy Expressive springs", s.reduceMotion) { v -> set { it.copy(reduceMotion = v) } },
             ToggleSetting("launchAnimation", "Launch animation", "The logo animation when the app opens", s.launchAnimation) { v -> set { it.copy(launchAnimation = v) } },
             ChoiceSetting("startMode", "Open in", "The theme the app starts in", listOf("Library", "Big Screen", "XMB"),
                 UiMode.entries.indexOf(s.defaultMode), { i -> set { it.copy(defaultMode = UiMode.entries[i], startFullscreen = UiMode.entries[i] != UiMode.LIST) } }),
@@ -192,7 +192,7 @@ private fun items(app: AppController, s: Settings, section: SettingsSection, mod
             PanelSetting("bios", "BIOS files", "Only systems in your library are listed", s.biosDir ?: AppPaths.system.path) { BiosPanel() },
         )
         SettingsSection.ABOUT -> listOf(
-            InfoSetting("version", "Material Frontend", "Version 0.1 (work in progress) · by XDan"),
+            InfoSetting("version", "Material Frontend", "Version 0.2 (work in progress) · by XDan"),
             ActionSetting("site", "xdan.cc", null, "Open", { Launchers.openUri("https://xdan.cc") }),
             ActionSetting("setupAgain", "Run setup again", "Everything else stays as it is", "Start", { app.runSetupAgain() }),
             ActionSetting("resetSettings", "Reset settings", "Default settings; your library is kept", "Reset", { app.resetSettings() }, true,

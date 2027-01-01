@@ -88,7 +88,11 @@ import cc.xdan.frontend.data.AppPaths
 import cc.xdan.frontend.model.UiMode
 import cc.xdan.frontend.ui.brand.BrandArtwork
 import cc.xdan.frontend.ui.brand.Wordmark
-import com.materialkolor.dynamicColorScheme
+import cc.xdan.frontend.ui.components.ConnectedSegmentGroup
+import cc.xdan.frontend.ui.components.SegmentOption
+import cc.xdan.frontend.ui.theme.FrontendMotion
+import cc.xdan.frontend.ui.theme.FrontendShapes
+import cc.xdan.frontend.ui.theme.buildExpressiveColorScheme
 
 enum class SettingsSection(val label: String, val icon: ImageVector) {
     GENERAL("General", Icons.Outlined.Palette),
@@ -134,15 +138,39 @@ fun SettingsScreen(onBack: () -> Unit, initial: SettingsSection = SettingsSectio
                 modifier = Modifier.weight(1f).fillMaxHeight()) { sec ->
                 val group = groups.firstOrNull { it.section == sec } ?: return@AnimatedContent
                 Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp)) {
-                    Column(Modifier.widthIn(max = 860.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(sec.labelFor(UiMode.LIST), style = MaterialTheme.typography.headlineMediumEmphasized, modifier = Modifier.padding(bottom = 12.dp))
+                    Column(Modifier.widthIn(max = 860.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(sec.labelFor(UiMode.LIST), style = MaterialTheme.typography.headlineMediumEmphasized, modifier = Modifier.padding(bottom = 14.dp))
                         if (sec == SettingsSection.ABOUT) {
                             BrandArtwork(Wordmark.STACKED, Modifier.height(180.dp))
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(10.dp))
                         }
-                        group.items.forEach { SettingRow(it) }
+                        // Group consecutive non-panel settings into M3E segmented card stacks (outer 26dp / inner 6dp)
+                        val segments = mutableListOf<List<SettingItem>>()
+                        var currentRun = mutableListOf<SettingItem>()
+                        group.items.forEach { item ->
+                            if (item is PanelSetting) {
+                                if (currentRun.isNotEmpty()) { segments += currentRun; currentRun = mutableListOf() }
+                                segments += listOf(item)
+                            } else {
+                                currentRun += item
+                            }
+                        }
+                        if (currentRun.isNotEmpty()) segments += currentRun
+
+                        segments.forEachIndexed { segIdx, run ->
+                            if (segIdx > 0) Spacer(Modifier.height(10.dp))
+                            if (run.size == 1 && run[0] is PanelSetting) {
+                                SettingRow(run[0], RoundedCornerShape(FrontendShapes.CornerExtraLarge))
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    run.forEachIndexed { i, item ->
+                                        SettingRow(item, FrontendShapes.segmentedItemShape(i, run.size, outer = 26.dp, inner = 6.dp))
+                                    }
+                                }
+                            }
+                        }
                         if (sec == SettingsSection.ABOUT) {
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(16.dp))
                             Text("Data folder: ${AppPaths.root}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("Runtime: Java ${System.getProperty("java.version")} · ${System.getProperty("os.name")} ${System.getProperty("os.arch")}",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -161,33 +189,30 @@ private fun rowColors() = ListItemDefaults.colors(containerColor = MaterialTheme
 
 /** One setting, mouse/keyboard style. */
 @Composable
-fun SettingRow(item: SettingItem) {
+fun SettingRow(item: SettingItem, shape: RoundedCornerShape = RoundedCornerShape(16.dp)) {
     when (item) {
         is ToggleSetting -> ListItem(
             headlineContent = { Text(item.title) }, supportingContent = item.subtitle?.let { { Text(it) } },
             trailingContent = { Switch(item.value, item.onChange) }, colors = rowColors(),
-            modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable { item.onChange(!item.value) },
+            modifier = Modifier.clip(shape).clickable { item.onChange(!item.value) },
         )
-        is ChoiceSetting -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(16.dp),
+        is ChoiceSetting -> Column(Modifier.fillMaxWidth().clip(shape).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(item.title, style = MaterialTheme.typography.bodyLarge)
             item.subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             when {
                 item.style == ChoiceStyle.ACCENT -> AccentChips(item)
-                item.labels.size <= 4 -> SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    item.labels.forEachIndexed { i, l ->
-                        SegmentedButton(i == item.selected, { item.onSelect(i) }, SegmentedButtonDefaults.itemShape(i, item.labels.size)) {
-                            // One line, never wrapped: segments share the full row width.
-                            Text(l, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
+                item.labels.size <= 4 -> ConnectedSegmentGroup(
+                    options = item.labels.mapIndexed { i, label -> SegmentOption(i, label) },
+                    selected = item.selected,
+                    onSelect = item.onSelect,
+                )
                 else -> ChoiceDropdown(item)
             }
         }
-        is ActionSetting -> ActionRow(item)
+        is ActionSetting -> ActionRow(item, shape)
         is InfoSetting -> ListItem(headlineContent = { Text(item.title) }, supportingContent = item.subtitle?.let { { Text(it) } }, colors = rowColors(),
-            modifier = Modifier.clip(RoundedCornerShape(16.dp)))
+            modifier = Modifier.clip(shape))
         is PanelSetting -> Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             item.subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp)) }
@@ -213,11 +238,11 @@ private fun ChoiceDropdown(item: ChoiceSetting) {
 }
 
 @Composable
-private fun ActionRow(item: ActionSetting) {
+private fun ActionRow(item: ActionSetting, shape: RoundedCornerShape = RoundedCornerShape(16.dp)) {
     var confirming by remember { mutableStateOf(false) }
     ListItem(
         headlineContent = { Text(item.title) }, supportingContent = item.subtitle?.let { { Text(it) } }, colors = rowColors(),
-        modifier = Modifier.clip(RoundedCornerShape(16.dp)),
+        modifier = Modifier.clip(shape),
         trailingContent = {
             if (item.destructive) OutlinedButton(shapes = ButtonDefaults.shapes(), onClick = { confirming = true },
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(item.button) }
@@ -251,10 +276,10 @@ fun AccentChips(item: ChoiceSetting, chip: androidx.compose.ui.unit.Dp = 64.dp) 
 
 @Composable
 fun AccentChip(seed: Long, dark: Boolean, selected: Boolean, name: String, size: androidx.compose.ui.unit.Dp = 64.dp, onClick: () -> Unit) {
-    val scheme = remember(seed, dark) { dynamicColorScheme(seedColor = Color(seed), isDark = dark, isAmoled = false) }
+    val scheme = remember(seed, dark) { buildExpressiveColorScheme(seedColor = Color(seed), isDark = dark, isAmoled = false, vibrant = true) }
     val cs = MaterialTheme.colorScheme
     val corner by animateDpAsState(if (selected) 20.dp else size / 2, MaterialTheme.motionScheme.fastSpatialSpec())
-    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, MaterialTheme.motionScheme.fastEffectsSpec())
+    val bg by animateColorAsState(if (selected) cs.secondaryContainer else cs.surfaceContainerHigh, FrontendMotion.effects())
     Box(
         Modifier.size(size).clip(RoundedCornerShape(corner)).background(bg)
             .then(if (selected) Modifier.border(2.dp, cs.primary, RoundedCornerShape(corner)) else Modifier)

@@ -81,7 +81,7 @@ import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.ViewWeek
-import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -208,7 +208,7 @@ fun XmbScreen() {
     val current = categories.getOrNull(cat)
     val focusedItem = current?.items?.getOrNull(itemIdx[cat] ?: 0)
     val pageItems = groups.firstOrNull { it.section == page }?.items.orEmpty()
-    ArtworkSeedEffect((focusedItem as? GameItem)?.game?.assets?.cover)
+    ArtworkSeedEffect((focusedItem as? GameItem)?.game)
 
     var renaming by remember { mutableStateOf<Game?>(null) }
     fun gameOptions(g: Game) {
@@ -413,7 +413,7 @@ private fun SidebarPanel(sb: Sidebar, pressPulse: Int, onPick: (Int) -> Unit) {
 }
 
 private fun powerIcon(p: cc.xdan.frontend.AppController.Power): ImageVector = when (p) {
-    cc.xdan.frontend.AppController.Power.EXIT -> Icons.Outlined.Logout
+    cc.xdan.frontend.AppController.Power.EXIT -> Icons.AutoMirrored.Outlined.Logout
     cc.xdan.frontend.AppController.Power.BIGSCREEN -> Icons.Outlined.Tv
     cc.xdan.frontend.AppController.Power.XMB -> Icons.Outlined.ViewWeek
     cc.xdan.frontend.AppController.Power.LIBRARY -> Icons.Outlined.GridView

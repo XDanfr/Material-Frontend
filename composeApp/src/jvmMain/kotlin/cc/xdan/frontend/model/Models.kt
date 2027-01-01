@@ -71,6 +71,10 @@ data class Game(
     val installed: Boolean = true,
     /** Operating systems the game supports (Steam: windows/macos/linux), for installing. */
     val os: Set<String> = emptySet(),
+    /** User-defined custom tags (e.g. "Co-op", "Backlog", "Completed"). */
+    val tags: List<String> = emptyList(),
+    /** Optional personal notes about the game (mods, controller profile, tips). */
+    val notes: String? = null,
 ) {
     val sortKey: String get() = title.lowercase().removePrefix("the ").trim()
 
@@ -146,7 +150,18 @@ data class ScraperSettings(
 )
 
 @Serializable
+data class CustomCollection(
+    val id: String,
+    val name: String,
+    val colorArgb: Long,
+    val iconName: String = "folder",
+    val gameIds: Set<String> = emptySet(),
+)
+
+@Serializable
 data class Settings(
+    /** Persisted schema version for safe forward migrations (0/1 = legacy files before versioning). */
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
     val onboardingComplete: Boolean = false,
     /** Setup step to resume at (step id), so progress survives restarts and layout changes. */
     val onboardingStep: String? = null,
@@ -161,9 +176,13 @@ data class Settings(
     /** Logo position on wide art for every game without its own; null = each game's Steam default. */
     val logoPin: LogoPin? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    /** Brand purple (M3 baseline primary). */
+    /** Brand purple / Arcade Violet (M3 baseline primary). */
     val seedColor: Long = 0xFF6750A4,
     val colorFromArtwork: Boolean = true,
+    /** Soft blurred artwork & accent glow behind the Library canvas when a game is selected. */
+    val ambientBackdrop: Boolean = true,
+    /** Use M3 Expressive vibrant tonal stepping (vs calmer TonalSpot). */
+    val vibrantPalette: Boolean = true,
     val romFolders: List<RomFolder> = emptyList(),
     val biosDir: String? = null,
     val importSteam: Boolean = true,
@@ -221,6 +240,7 @@ data class Settings(
     val xmbWaves: Boolean = true,
     val xmbBackground: XmbBackground = XmbBackground.WAVES,
     val xmbHints: Boolean = true,
+    val collections: List<CustomCollection> = emptyList(),
 )
 
 
@@ -247,3 +267,5 @@ enum class LogoPin(val label: String, val steam: String?, val row: Int, val col:
 }
 
 enum class XmbBackground(val label: String) { WAVES("Waves"), SHAPES("Shapes"), SQUIGGLES("Squiggles"), MIX("Mix"), OFF("Off") }
+
+const val CURRENT_SCHEMA_VERSION = 2
