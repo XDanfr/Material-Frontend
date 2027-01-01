@@ -341,7 +341,7 @@ fun XmbScreen() {
                                     item.game,
                                     Modifier
                                         .size(if (sel) 96.dp else 56.dp, if (sel) 136.dp else 76.dp)
-                                        .clip(RoundedCornerShape(if (sel) 20.dp else 12.dp))
+                                        .clip(if (sel) XmbCoverFocusedShape else XmbCoverShape)
                                         .then(
                                             if (abs(rel) <= 4 && depth < 0.3f) {
                                                 Modifier.seasonalSnowCap(
@@ -412,9 +412,17 @@ fun XmbScreen() {
     }
 }
 
+private val XmbItemIconFocusedShape = RoundedCornerShape(20.dp)
+private val XmbItemIconShape = RoundedCornerShape(16.dp)
+private val XmbCoverFocusedShape = RoundedCornerShape(20.dp)
+private val XmbCoverShape = RoundedCornerShape(12.dp)
+private val XmbSidebarShape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
+private val XmbSidebarItemFocusedShape = RoundedCornerShape(16.dp)
+private val XmbSidebarItemShape = RoundedCornerShape(28.dp)
+
 @Composable
 private fun ItemIcon(icon: ImageVector, sel: Boolean) {
-    Box(Modifier.size(if (sel) 72.dp else 56.dp).clip(RoundedCornerShape(if (sel) 20.dp else 16.dp))
+    Box(Modifier.size(if (sel) 72.dp else 56.dp).clip(if (sel) XmbItemIconFocusedShape else XmbItemIconShape)
         .background(if (sel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center) {
         Icon(icon, null, Modifier.size(if (sel) 32.dp else 26.dp), tint = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -426,13 +434,13 @@ private fun ItemIcon(icon: ImageVector, sel: Boolean) {
 private fun SidebarPanel(sb: Sidebar, pressPulse: Int, onPick: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxHeight().width(400.dp), color = cs.surfaceContainerHigh.copy(alpha = 0.94f),
-        shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)) {
+        shape = XmbSidebarShape) {
         Column(Modifier.padding(horizontal = 24.dp, vertical = 40.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(sb.title, style = MaterialTheme.typography.titleLargeEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(start = 16.dp, bottom = 16.dp))
             sb.options.forEachIndexed { i, o ->
                 val f = i == sb.focus
-                Row(Modifier.fillMaxWidth().pressBounce(pressPulse, f, depth = 0.95f).clip(RoundedCornerShape(if (f) 16.dp else 28.dp))
+                Row(Modifier.fillMaxWidth().pressBounce(pressPulse, f, depth = 0.95f).clip(if (f) XmbSidebarItemFocusedShape else XmbSidebarItemShape)
                     .background(if (f) cs.secondaryContainer else Color.Transparent).clickable { onPick(i) }.padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(o, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium.reactive(f) { copy(wght = 720f, rond = 100f) },

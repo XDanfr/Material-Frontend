@@ -42,6 +42,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -56,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.layout.ContentScale
@@ -92,6 +94,12 @@ import java.time.LocalTime
 import kotlin.math.abs
 import kotlin.random.Random
 
+private val ClearPainter = ColorPainter(Color.Transparent)
+private val ShelfCardScrimBrush = Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))
+private val SpotlightShape = RoundedCornerShape(28.dp)
+private val SpotlightScrimBrush = Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))
+
+@Immutable
 data class Shelf(
     val title: String,
     val games: List<Game>,
@@ -284,15 +292,18 @@ private fun ShelfCard(g: Game, rowActive: Boolean, focused: Boolean, onClick: ()
         val loadWide = expand || wideAlpha > 0f
         val hero by rememberImage(if (loadWide) wideArt ?: g.assets.cover else null, if (wideArt != null) 1280 else 400)
         val logo by rememberImage(if (loadWide) g.assets.logo else null, 600)
-        val clear = remember { ColorPainter(Color.Transparent) }
-        Box(Modifier.fillMaxSize().alpha(wideAlpha).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (loadWide) 1f else 0f))) {
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer { alpha = wideAlpha }
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (loadWide) 1f else 0f)),
+        ) {
             Image(
-                hero?.let { BitmapPainter(it) } ?: clear,
+                hero?.let { BitmapPainter(it) } ?: ClearPainter,
                 g.title,
                 Modifier.fillMaxSize().heroBlur(wideArt == null || wideNeedsBlur),
                 contentScale = ContentScale.Crop,
             )
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f))))
+            Box(Modifier.fillMaxSize().background(ShelfCardScrimBrush))
             PlacedLogo(logo, g.title, rememberLogoPin(g), g.effectiveLogoWidth(), Modifier.padding(20.dp))
         }
     }
@@ -363,15 +374,14 @@ private fun Spotlight(games: List<Game>, index: Int, focused: Boolean, onPick: (
                     val art by rememberImage(heroPath ?: g.assets.cover, 1600)
                     val logo by rememberImage(g.assets.logo, 600)
                     val current = i == index
-                    val shape = RoundedCornerShape(28.dp)
                     Box(
-                        Modifier.fillMaxSize().clip(shape)
-                            .then(if (current && focused) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+                        Modifier.fillMaxSize().clip(SpotlightShape)
+                            .then(if (current && focused) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, SpotlightShape) else Modifier)
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                             .clickable { onPick(i) },
                     ) {
                         art?.let { Image(it, g.title, Modifier.fillMaxSize().heroBlur(heroNeedsBlur || heroPath == null), contentScale = ContentScale.Crop) }
-                        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))))
+                        Box(Modifier.fillMaxSize().background(SpotlightScrimBrush))
                         val pin = rememberLogoPin(g)
                         AnimatedVisibility(current, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
                             Box(Modifier.fillMaxSize()) {

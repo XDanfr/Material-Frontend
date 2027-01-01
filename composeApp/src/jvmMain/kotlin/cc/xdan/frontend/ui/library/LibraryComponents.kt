@@ -139,6 +139,8 @@ internal fun SortMenu(order: SortOrder, desc: Boolean, onChange: (SortOrder, Boo
     }
 }
 
+private val PlayTimeBadgeShape = RoundedCornerShape(12.dp)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun GameCard(
@@ -184,7 +186,7 @@ internal fun GameCard(
             }
             if (g.playTimeSeconds > 0 && (hovered || selected)) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = PlayTimeBadgeShape,
                     color = cs.inverseSurface.copy(alpha = 0.88f),
                     modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                 ) {

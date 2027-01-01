@@ -49,6 +49,8 @@ import cc.xdan.frontend.ui.theme.LocalApp
 
 internal const val BIGSCREEN_HIDDEN_KEY = "__hidden"
 internal const val BIGSCREEN_COLLECTION_PREFIX = "__col:"
+private val FilterChipSelectedShape = RoundedCornerShape(20.dp)
+private val FilterChipShape = RoundedCornerShape(12.dp)
 
 @Composable
 internal fun LibraryTab(
@@ -113,7 +115,7 @@ internal fun LibraryTab(
                         selected = isAll,
                         onClick = { onSelectFilterIdx?.invoke(0) },
                         label = { Text("All systems", style = FrontendEmphasizedType.tabularLabel) },
-                        shape = RoundedCornerShape(if (isAll) 20.dp else 12.dp),
+                        shape = if (isAll) FilterChipSelectedShape else FilterChipShape,
                     )
                 }
                 items(collections, key = { it.id }) { col ->

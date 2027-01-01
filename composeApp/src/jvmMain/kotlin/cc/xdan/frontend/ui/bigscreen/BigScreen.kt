@@ -49,6 +49,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -460,32 +462,60 @@ fun BigScreen() {
     }
 }
 
+private val TopBarPillShape = RoundedCornerShape(50)
+
 @Composable
 private fun Backdrop(game: Game?) {
     val cs = MaterialTheme.colorScheme
+    val surface = cs.surface
+    val primary = cs.primary
+    val tertiary = cs.tertiary
+    val vScrim = remember(surface) {
+        Brush.verticalGradient(0f to surface.copy(alpha = 0.28f), 0.55f to surface.copy(alpha = 0.85f), 1f to surface)
+    }
+    val hScrim = remember(surface) {
+        Brush.horizontalGradient(0f to surface.copy(alpha = 0.85f), 0.6f to Color.Transparent)
+    }
     Crossfade(game?.assets?.hero ?: game?.assets?.screenshot ?: game?.assets?.cover, animationSpec = FrontendMotion.effects()) { path ->
         val img by rememberImage(path, 1600)
-        Box(Modifier.fillMaxSize()) {
-            // Vibrant dynamic accent radial atmosphere behind hero artwork
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0f to cs.primaryContainer.copy(alpha = 0.25f),
-                        0.5f to cs.surface,
-                        1f to cs.tertiaryContainer.copy(alpha = 0.16f),
-                    )
+        Box(
+            Modifier.fillMaxSize().drawBehind {
+                drawRect(surface)
+                // Hearth-parity dual ambient radial focus bloom (zero extra layout nodes)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0f to primary.copy(alpha = 0.28f),
+                        0.55f to primary.copy(alpha = 0.10f),
+                        1f to Color.Transparent,
+                        center = Offset(size.width * 0.24f, size.height * 0.14f),
+                        radius = size.maxDimension * 0.72f,
+                    ),
                 )
-            )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0f to tertiary.copy(alpha = 0.18f),
+                        0.65f to tertiary.copy(alpha = 0.05f),
+                        1f to Color.Transparent,
+                        center = Offset(size.width * 0.84f, size.height * 0.12f),
+                        radius = size.maxDimension * 0.56f,
+                    ),
+                )
+            },
+        ) {
             img?.let {
                 Image(
                     it,
                     null,
-                    Modifier.fillMaxSize().alpha(0.58f).let { m -> if (path == game?.assets?.cover) m.blur(40.dp) else m },
+                    Modifier.fillMaxSize().alpha(0.54f).let { m -> if (path == game?.assets?.cover) m.blur(40.dp) else m },
                     contentScale = ContentScale.Crop,
                 )
             }
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to cs.surface.copy(alpha = 0.28f), 0.55f to cs.surface.copy(alpha = 0.85f), 1f to cs.surface)))
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to cs.surface.copy(alpha = 0.85f), 0.6f to Color.Transparent)))
+            Box(
+                Modifier.fillMaxSize().drawBehind {
+                    drawRect(vScrim)
+                    drawRect(hScrim)
+                },
+            )
         }
     }
 }
@@ -506,7 +536,7 @@ private fun TopBar(tab: Tab, family: ControllerFamily, barFocus: Boolean, powerF
                     t.label,
                     Modifier.pressBounce(LocalPressPulse.current, sel && barFocus)
                         .focusEmphasis(sel && barFocus, 50.dp, 50.dp, 1.06f)
-                        .clip(RoundedCornerShape(50))
+                        .clip(TopBarPillShape)
                         .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = bg))
                         .clickable { onTab(t) }
                         .padding(horizontal = 20.dp, vertical = 10.dp),

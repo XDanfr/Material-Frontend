@@ -328,6 +328,8 @@ fun rememberLogoPin(game: Game): cc.xdan.frontend.model.LogoPin {
 
 fun cc.xdan.frontend.model.LogoPin.alignment(): androidx.compose.ui.Alignment = androidx.compose.ui.BiasAlignment((col - 1).toFloat(), (row - 1).toFloat())
 
+private val ClearLogoPainter = androidx.compose.ui.graphics.painter.ColorPainter(androidx.compose.ui.graphics.Color.Transparent)
+
 /**
  * A game's logo placed on wide art at its anchor, [widthFraction] of the space wide. Growing it keeps the
  * anchor fixed (bottom left grows up and right; centre grows outwards). With no logo, the title stands in.
@@ -339,11 +341,10 @@ fun PlacedLogo(logo: androidx.compose.ui.graphics.ImageBitmap?, title: String, p
                showTitle: Boolean = true, align: androidx.compose.ui.Alignment? = null, showBounds: Boolean = false) {
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
         val a = align ?: pin.alignment()
-        val clear = androidx.compose.ui.graphics.painter.ColorPainter(androidx.compose.ui.graphics.Color.Transparent)
         val w = maxWidth * widthFraction.coerceIn(0.08f, 1f)
         // Editor: outline the logo's area so size changes are visible even when the art is small or missing.
         val bounds = if (showBounds) Modifier.border(2.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.7f), MaterialTheme.shapes.extraSmall) else Modifier
-        androidx.compose.foundation.Image(logo?.let { androidx.compose.ui.graphics.painter.BitmapPainter(it) } ?: clear, title,
+        androidx.compose.foundation.Image(logo?.let { androidx.compose.ui.graphics.painter.BitmapPainter(it) } ?: ClearLogoPainter, title,
             // A 2:1 box that scales as a whole, so square/tall logos (common on SteamGridDB) grow and shrink too.
             Modifier.align(a).width(w).height((w * 0.5f).coerceAtMost(maxHeight)).then(if (logo != null) bounds else Modifier),
             contentScale = androidx.compose.ui.layout.ContentScale.Fit, alignment = a)
