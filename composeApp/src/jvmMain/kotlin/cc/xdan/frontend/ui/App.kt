@@ -50,6 +50,8 @@ import cc.xdan.frontend.AppController
 import cc.xdan.frontend.input.Nav
 import cc.xdan.frontend.model.UiMode
 import cc.xdan.frontend.ui.bigscreen.BigScreen
+import cc.xdan.frontend.ui.components.ExpressiveFeedbackPill
+import cc.xdan.frontend.ui.components.FeedbackMessage
 import cc.xdan.frontend.ui.emulation.EmulationScreen
 import cc.xdan.frontend.ui.library.LibraryScreen
 import cc.xdan.frontend.ui.onboarding.Onboarding
@@ -70,8 +72,8 @@ fun App(app: AppController, showSplash: Boolean = true) {
     val seed = remember { mutableStateOf<Color?>(null) }
     // Decided once at start-up so toggling the setting doesn't replay it.
     var splash by remember { mutableStateOf(showSplash && settings.launchAnimation && !settings.reduceMotion) }
-    val snackbar = remember { SnackbarHostState() }
-    LaunchedEffect(Unit) { app.toasts.collect { snackbar.showSnackbar(it) } }
+    var feedback by remember { mutableStateOf<FeedbackMessage?>(null) }
+    LaunchedEffect(Unit) { app.toasts.collect { feedback = FeedbackMessage.fromToast(it) } }
 
     val runnable by app.runnable.collectAsState()
     val snowActive = settings.seasonalTouches && session == null && external == null && launching == null && !splash && windowFocused
@@ -128,7 +130,11 @@ fun App(app: AppController, showSplash: Boolean = true) {
                     val discoveries by app.discoveries.collectAsState()
                     if (discoveries.isNotEmpty() && settings.onboardingComplete && session == null && external == null)
                         cc.xdan.frontend.ui.components.DiscoveryDialog(app, discoveries)
-                    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (mode == UiMode.LIST) 24.dp else 96.dp))
+                    ExpressiveFeedbackPill(
+                        message = feedback,
+                        onDismiss = { id -> if (feedback?.id == id) feedback = null },
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (mode == UiMode.LIST) 24.dp else 96.dp),
+                    )
 
                     if (snowActive) {
                         cc.xdan.frontend.ui.components.SeasonalSnowOverlay(flakeCount = 42)
