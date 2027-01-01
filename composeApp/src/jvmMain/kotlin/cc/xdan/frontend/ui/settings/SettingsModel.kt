@@ -464,7 +464,7 @@ private fun items(
                 keywords = listOf("firmware", "dumps")) { BiosPanel() },
         )
         SettingsSection.ABOUT -> listOf(
-            InfoSetting("version", "Material Frontend", "Version 0.2 (work in progress) · by XDan"),
+            InfoSetting("version", "Material Frontend", "Version 0.2.1 (work in progress) · by XDan"),
             ActionSetting("site", "xdan.cc", null, "Open", { Launchers.openUri("https://xdan.cc") }),
             ActionSetting("setupAgain", "Run setup again", "Everything else stays as it is", "Start", { app.runSetupAgain() }),
             HeaderSetting("hdrDanger", "Danger zone", "Actions below reset settings or remove library data", danger = true),

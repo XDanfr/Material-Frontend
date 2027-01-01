@@ -72,7 +72,7 @@ compose.desktop {
                 else -> targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage)
             }
             packageName = "Material Frontend"
-            packageVersion = "1.1.0" // jpackage needs major >= 1; the app itself reports 0.2 (WIP)
+            packageVersion = "1.1.1" // jpackage needs major >= 1; the app itself reports 0.2.1 (WIP)
             description = "Material 3 Expressive emulation frontend"
             vendor = "XDan"
             copyright = "© 2026 XDan"
